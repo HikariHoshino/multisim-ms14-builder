@@ -5,17 +5,17 @@
 import json
 import os
 import re
-import subprocess
 import sys
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-PS32 = r"C:\Windows\SysWOW64\WindowsPowerShell\v1.0\powershell.exe"
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import msrun  # noqa: E402
+
+PS32 = msrun.PS32
 
 
 def run_report(ms14_path, *args):
-    res = subprocess.run([PS32, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
-                          os.path.join(HERE, "msreport.ps1"), os.path.abspath(ms14_path), *args],
-                         capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
+    # 先复制成英文名再交给 Multisim，部分中文文件名会让接口崩溃
+    res = msrun.run_ps("msreport.ps1", msrun.ascii_copy(os.path.abspath(ms14_path)), *args)
     return res.stdout, res.stderr
 
 
@@ -56,7 +56,14 @@ def compare(nets, spec_nets):
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
-    spec = json.load(open(sys.argv[2], encoding="utf-8"))
-    r = compare(netlist(sys.argv[1]), spec["nets"])
+    try:
+        if not os.path.exists(sys.argv[1]):
+            raise FileNotFoundError("文件不存在：" + sys.argv[1])
+        spec = json.load(open(sys.argv[2], encoding="utf-8"))
+        r = compare(netlist(sys.argv[1]), spec["nets"])
+    except Exception as e:
+        print("结论：失败。%s: %s" % (type(e).__name__, e))
+        sys.exit(1)
     print(json.dumps(r, ensure_ascii=False, indent=1))
+    print("结论：网表与 spec 一致" if r["ok"] else "结论：不一致，见上面 missing / extra")
     sys.exit(0 if r["ok"] else 1)

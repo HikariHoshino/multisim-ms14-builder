@@ -3,3 +3,4 @@ __pycache__/
 base_无连线.ms14
 *Security copy*
 out/
+.written.json

@@ -1,6 +1,8 @@
 """按 JSON 描述生成放好元件的 ms14，坐标按固定规则自动计算；写了 nets 时自动布局并连线。
 
-用法：python build.py spec.json 输出.ms14
+用法：python build.py spec.json 输出.ms14 [--force]
+输出文件已存在、又不是本工具上次写出的原样时拒绝覆盖（用户可能在 Multisim 里保存过），确认可以覆盖后加 --force。
+开头先跑 speccheck.py，不通过就不启动 Multisim；写完后自查多行文本，最后一行以“结论：”开头。
 spec.json 只写有哪些元件，不写坐标：
 {
   "switches": 3,                      # 输入开关个数，最多 26，切换键依次为 A、B、C……
@@ -9,25 +11,30 @@ spec.json 只写有哪些元件，不写坐标：
     {"name": "U2", "role": "gate",  "lib": ["TTL", "74LS", "74LS00N"]},
     {"name": "D",  "role": "probe", "lib": ["Indicators", "PROBE", "PROBE_DIG_RED"]}
   ],
-  "nets": {"A": ["S1.2", "U1.A"], ...}   # 可选，每个网络列出全部引脚，写法见 AGENTS.md 3.2
+  "nets": {"A": ["S1.2", "U1.A"], ...},  # 可选，每个网络列出全部引脚，写法见 AGENTS.md 3.2
+  "truth": {"D": "S1 ^ S2 ^ S3"}        # 写了 nets 就必须写，每个指示灯的期望输出，写法见 speccheck.py
 }
 role：chip 主芯片（从左到右排一行），gate 门电路（排在芯片下方一行），probe 指示灯（最右一列）。
 布局常量见下方 LAYOUT，规则写在项目说明文档的“文件构建规范”里；有 nets 时改用 arrange_wired 的 A 纸布局。
 """
+import hashlib
 import json
 import os
 import re
-import subprocess
 import sys
-import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import ms14  # noqa: E402
 import msedit  # noqa: E402
+import msrun  # noqa: E402
+import restore_ws  # noqa: E402
 import route  # noqa: E402
+import speccheck  # noqa: E402
 
-PS32 = r"C:\Windows\SysWOW64\WindowsPowerShell\v1.0\powershell.exe"
+# 底板被改动过，生成的文件就可能仿真不了（见 AGENTS.md 第 8 节第 7 条）。确实要换底板时同步更新这个值
+BASE_SHA256 = "5efa0330dd41c7d867e89519f863211ee9b816837a2a0e200ee5366a8d9bba0b"
+WRITTEN = os.path.join(HERE, ".written.json")   # 本工具写出过的文件及其哈希，用来判断用户是否保存过
 
 LAYOUT = {
     "grid": 9,
@@ -137,7 +144,7 @@ def arrange_wired(c, spec):
     n = len(switches)
     cols = [switches] if n <= cap else [switches[:(n + 1) // 2], switches[(n + 1) // 2:]]
     if len(cols[-1]) > cap:
-        sys.exit("开关太多，A 纸放不下：%d 个" % n)
+        sys.exit("结论：失败。开关太多，A 纸放不下：%d 个" % n)
     px = vx + 4 * G
     for ci, col in enumerate(cols):
         for i, s in enumerate(col):
@@ -207,7 +214,7 @@ def arrange_wired(c, spec):
         half = (len(order) + 1) // 2
         rows = [order[:half], order[half:][::-1]]
         if len(rows[0]) > per_row:
-            sys.exit("指示灯太多，A 纸放不下：%d 个" % len(order))
+            sys.exit("结论：失败。指示灯太多，A 纸放不下：%d 个" % len(order))
     ys = [drive[p] for p in order]
     for k, p in enumerate(rows[0]):
         put_pin(c, p, "1", start + off_x + k * step, min(ys) - 3 * G)
@@ -218,17 +225,41 @@ def arrange_wired(c, spec):
 
 
 def wire_all(c, nets):
-    """按 spec 的 nets 自动连线。nets: {网络名: ["元件.引脚", ...]}，引脚名用 Multisim 端口名。"""
+    """按 spec 的 nets 自动连线。nets: {网络名: ["元件.引脚", ...]}，引脚名用 Multisim 端口名。
+    逐个网络贪心布线，先走的线可能把后走的网络堵死；某个网络走不通时把它排到最前面，整张图重新布，
+    直到全部走通，最后才写进 XML。"""
     geo = geometry(c)
     labels = [b for it in c.components().values() for b in route.label_boxes(c.graphic_of(it))]
+    for refs in nets.values():
+        for ref in refs:
+            comp, pin = ref.split(".", 1)
+            if comp not in geo or pin not in geo[comp][0]:
+                sys.exit("结论：失败。找不到引脚 %s（%s 的引脚有：%s）" % (ref, comp, sorted(geo.get(comp, ({},))[0])))
+    first, tried = [], set()
+    while True:
+        try:
+            plans = plan_wires(geo, labels, nets, first)
+            break
+        except RuntimeError as e:
+            net = getattr(e, "net", None)
+            key = tuple([net] + [n for n in first if n != net])
+            if net is None or key in tried or len(tried) > 3 * len(nets):
+                sys.exit("结论：失败。自动布线走不通（%s）。门电路的输入可以互换：把这个门各输入脚接的信号换个顺序"
+                         "（如 1A 与 1B 对调），speccheck 通过后重跑；还不行就告诉用户" % e)
+            tried.add(key)
+            first = list(key)
+    for net, pins, links, juncs in plans:
+        c.wire_net(net, pins, links, juncs)
+
+
+def plan_wires(geo, labels, nets, first):
+    """布全部网络，返回 [(网络, {(x, y): (PortID, 连接器)}, 连线, 结点)]；first 里的网络优先布。"""
     r = route.Router([g[1] for g in geo.values()], labels)
     resolved = {}
     for net, refs in nets.items():
         lst = []
         for ref in refs:
             comp, pin = ref.split(".", 1)
-            if comp not in geo or pin not in geo[comp][0]:
-                sys.exit("找不到引脚 %s（%s 的引脚有：%s）" % (ref, comp, sorted(geo.get(comp, ({},))[0])))
             pid, conn, x, y = geo[comp][0][pin]
             lst.append((x, y, pid, conn, r.add_pin(x, y, geo[comp][1], net, reserve=comp.startswith("U")), comp))
         lst.sort(key=lambda p: (p[0], p[1]))      # 从最左边的引脚开始长
@@ -270,8 +301,12 @@ def wire_all(c, nets):
                 ends.append((trunk[0], (0, -1)) if src[1] < trunk[0][1] else (trunk[-1], (0, 1)))
         rails[net] = (src, pre, tree, ends)
 
-    # 开关出来的线跨度大的先走，先占通道外侧，短线在里面
-    for net in sorted(nets, key=lambda n: (order(n), -span(n) if order(n) == 2 else span(n))):
+    # 开关出来的线跨度大的先走，先占通道外侧，短线在里面；之前走不通的网络排最前
+    def rank(n):
+        return (first.index(n) if n in first else len(first), order(n), -span(n) if order(n) == 2 else span(n))
+
+    plans = []
+    for net in sorted(nets, key=rank):
         lst = resolved[net]
         cells = [p[4] for p in lst]
         pre = None
@@ -289,31 +324,65 @@ def wire_all(c, nets):
             tree |= {q for e in pre for q in e}
         edges = route.route_net(r, net, cells, pre)
         links, juncs = route.tree_to_links(edges, {p[4] for p in lst})
-        c.wire_net(net, {(p[0], p[1]): (p[2], p[3]) for p in lst}, links, juncs)
+        plans.append((net, {(p[0], p[1]): (p[2], p[3]) for p in lst}, links, juncs))
+    return plans
 
 
 def replace_parts(c, parts):
     """把扶正后的开关占位交给 Multisim 换成真实元件，返回 {占位名: 新名字} 和新电路。"""
-    tmp = tempfile.mkdtemp()
+    tmp = msrun.ascii_dir()
     stage1, stage2, table = (os.path.join(tmp, f) for f in ("s1.ms14", "s2.ms14", "rep.txt"))
     open(stage1, "wb").write(ms14.encode(c.tobytes()))
     with open(table, "w", encoding="ascii") as f:
         for i, p in enumerate(parts):
             f.write("P%d|%s|%s\n" % (i + 1, p.get("section", ""), "|".join(p["lib"])))
-    res = subprocess.run([PS32, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
-                          os.path.join(HERE, "msapi.ps1"), stage1, stage2, table],
-                         capture_output=True, text=True, timeout=300)
+    res = msrun.run_ps("msapi.ps1", stage1, stage2, table)
     print(res.stdout)
-    if not os.path.exists(stage2):
-        sys.exit("Multisim 替换失败：\n" + res.stderr[:2000])
     mapping = dict(re.findall(r"^(P\d+) -> (\S+)", res.stdout, re.M))
+    if not os.path.exists(stage2):
+        # 库里没有这个元件时接口直接崩溃（AccessViolationException），前面换成功的占位已经打印出来
+        k = next(i for i in range(len(parts) + 1) if i == len(parts) or "P%d" % (i + 1) not in mapping)
+        first = next((ln.strip() for ln in (res.stdout + res.stderr).splitlines() if "Exception" in ln), "无异常信息")
+        who = "parts 第 %d 项 %s 的 lib %s" % (k + 1, parts[k]["name"], parts[k]["lib"]) if k < len(parts) else "某个元件"
+        sys.exit("Multisim 报错：%s\n结论：失败。替换到 %s 时接口崩溃，多半是这个 lib 在库里不存在。"
+                 "核对它的组、系列、型号三个名字（AGENTS.md 3.1），查不到就问用户" % (first[:300], who))
+    bad = ["P%d（%s）" % (i + 1, " / ".join(p["lib"])) for i, p in enumerate(parts) if "P%d" % (i + 1) not in mapping]
+    if bad:
+        sys.exit("结论：失败。这些元件在 Multisim 库里找不到，lib 写错了：" + "，".join(bad))
     return mapping, msedit.Circuit(ms14.decode(open(stage2, "rb").read()))
 
 
-def main(spec_path, out_path):
+def sha256(path):
+    return hashlib.sha256(open(path, "rb").read()).hexdigest()
+
+
+def written_log():
+    try:
+        return json.load(open(WRITTEN, encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def main(spec_path, out_path, force=False):
+    out_path = os.path.abspath(out_path)
+    print("== 第 1 步：检查 spec（speccheck.py）")
+    if speccheck.main(spec_path):
+        sys.exit(1)
     spec = json.load(open(spec_path, encoding="utf-8"))
+    logic = speccheck.check(spec)[2]
+    base = os.path.join(HERE, "base.ms14")
+    if sha256(base) != BASE_SHA256:
+        sys.exit("结论：失败。base.ms14 被改动过，生成的文件可能仿真不了。"
+                 "在本目录运行 git checkout -- base.ms14 恢复后重跑")
+    if not os.path.isdir(os.path.dirname(out_path)):
+        sys.exit("结论：失败。输出目录不存在：%s" % os.path.dirname(out_path))
+    log = written_log()
+    if os.path.exists(out_path) and not force and log.get(os.path.normcase(out_path)) != sha256(out_path):
+        sys.exit("结论：没有写。%s 已存在，而且不是本工具上次写出的原样（用户可能在 Multisim 里保存过）。"
+                 "先问用户能否覆盖，并请用户在 Multisim 里不保存关掉它；得到同意后加 --force 重跑" % out_path)
+    print("== 第 2 步：调用 Multisim 放入元件（约 15～60 秒）")
     parts = spec["parts"]
-    c = msedit.Circuit(ms14.decode(open(os.path.join(HERE, "base.ms14"), "rb").read()))
+    c = msedit.Circuit(ms14.decode(open(base, "rb").read()))
     for n in [n for n in c.components() if n.startswith("U")]:
         c.delete(n)
     # 占位从开关克隆后转正，替换出来的元件才是库里的原始朝向和默认标签位置
@@ -336,9 +405,28 @@ def main(spec_path, out_path):
         if n != p["name"]:
             rename(c, n, p["name"])
         names[p["name"]] = p
+    print("== 第 3 步：摆位置%s" % ("、自动连线" if spec.get("nets") else ""))
     arrange(c, spec)
-    open(out_path, "wb").write(ms14.encode(c.tobytes()))
-    print("written", out_path, list(c.components()))
+    data = ms14.encode(c.tobytes())
+    print("== 第 4 步：自查")
+    xml = ms14.decode(data)
+    flat = restore_ws.flat_values(xml)
+    if flat:
+        sys.exit("结论：失败。生成结果里有 %d 处多行文本被压平，Multisim 会仿真报错。没有写出文件。"
+                 "这是工具本身的问题，把这段输出原样交给用户" % len(flat))
+    names = list(msedit.Circuit(xml).components())
+    want = ["VCC", "0"] + ["S%d" % (i + 1) for i in range(spec["switches"])] + [p["name"] for p in parts]
+    if sorted(names) != sorted(want):
+        sys.exit("结论：失败。生成结果的元件 %s 与 spec 的 %s 对不上。没有写出文件" % (names, want))
+    open(out_path, "wb").write(data)
+    log[os.path.normcase(out_path)] = sha256(out_path)
+    json.dump(log, open(WRITTEN, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    print("written", out_path, names)
+    print("元件齐全；多行文本完好；" + logic)
+    if spec.get("nets"):
+        print("结论：成功。下一步核对连通性：python netcheck.py \"%s\" \"%s\"" % (out_path, os.path.abspath(spec_path)))
+    else:
+        print("结论：成功。没写 nets，只放了元件，连线交给用户")
 
 
 def arrange(c, spec):
@@ -382,4 +470,14 @@ def arrange(c, spec):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], sys.argv[2])
+    sys.stdout.reconfigure(encoding="utf-8")
+    args = [a for a in sys.argv[1:] if a != "--force"]
+    if len(args) != 2:
+        sys.exit("用法：python build.py spec.json 输出.ms14 [--force]")
+    try:
+        main(args[0], args[1], "--force" in sys.argv[1:])
+    except Exception:
+        import traceback
+        traceback.print_exc(file=sys.stdout)
+        print("结论：失败。工具内部错误，没有写出文件。把完整输出原样交给用户")
+        sys.exit(1)

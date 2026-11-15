@@ -10,27 +10,33 @@ Generate NI Multisim 14 schematic files (`.ms14`) from a small JSON description:
 
 ## 能做什么
 
+- `doctor.py`：环境自检（Multisim 接口、32 位 PowerShell、底板完整性、Pillow、Word、残留进程）。
+- `speccheck.py`：不开 Multisim 检查描述：写法、引脚名、开关与电源接法、每个网络恰好一个信号源，并按芯片逻辑把每种开关组合与期望真值表逐行比对（内置 74LS00/02/04/08/10/11/20/21/27/32/86/138/139/151/153/283/85 的模型）。
 - `ms14.py`：`.ms14` 与 XML 互相转换（纯 Python 实现 PKWARE DCL implode / explode，无第三方依赖）。
 - `msedit.py`：在解压后的 XML 上复制、删除、移动、旋转元件。
-- `build.py`：读 JSON 描述，一步生成放好元件（有 `nets` 时连好线）的 `.ms14`。
+- `build.py`：读 JSON 描述，一步生成放好元件（有 `nets` 时连好线）的 `.ms14`；先跑 speccheck，写出前自查，不覆盖被别处保存过的文件。
 - `route.py`：网格布线器（A* + 斯坦纳树），开关到 VCC/GND 走两条平行总线。
 - `wire_templates.xml`：连线、外部引脚、结点、网标、网络的 XML 模板，取自手工连好的电路。
 - `netcheck.py`、`msreport.ps1`：用 Multisim 导出网表与 spec 比对，或导出整页电路图 PNG。
 - `figure.py`：导出电路图并裁到电路范围；可选地用 Microsoft Word 插进实验报告（见“可选：插进实验报告”）。
 - `restore_ws.py`：以一份完好的电路为参考，还原被 XML 规范化压平的多行属性值（见“已知限制与坑”）。
 - `mcp_server.py`：把上面这些包成 MCP 工具（只用标准库）。
-- `msapi.ps1`、`check.ps1`：通过 Multisim 自带的自动化接口替换元件、打开文件列出元件；脚本结束时只关闭自己启动的 Multisim 进程。
+- `msapi.ps1`、`check.ps1`：通过 Multisim 自带的自动化接口替换元件、打开文件列出元件。
+- `msrun.py`：调用上面这些脚本的公共入口：先把文件复制成英文名，结束后只关闭本次新出现的 Multisim 进程。
 
 ## 环境
 
 - Windows，已安装 Multisim 14.3（需要它注册的 `MultisimInterface.MultisimApp` 自动化接口，这是 32 位 COM 组件，脚本通过 `C:\Windows\SysWOW64\WindowsPowerShell\v1.0\powershell.exe` 调用）。
-- Python 3（64 位即可）。生成、连线、网表核对只用标准库；裁图需要 Pillow；可选的插报告功能另需 pywin32 和 Microsoft Word。
+- Python 3.8 以上（64 位即可）。生成、连线、核对只用标准库；裁图需要 Pillow；可选的插报告功能另需 pywin32 和 Microsoft Word。
+- 先运行 `python doctor.py`，最后一行是 `结论：环境可用` 即可。
 
 ## 用法
 
 ```bash
 python build.py specs/实验三_3_数据选择器全减器.json 输出.ms14
 ```
+
+每个脚本的最后一行都以 `结论：` 开头，自动化调用时只看这一行判断成败。输出文件已存在、又不是本工具上次写出的原样时（例如用户在 Multisim 里保存过），`build.py` 拒绝覆盖，确认后加 `--force`。
 
 JSON 只写有哪些元件，不写坐标：
 
@@ -69,6 +75,14 @@ JSON 只写有哪些元件，不写坐标：
 - 指示灯 PROBE 只有引脚 `1`。
 - 芯片用符号上的引脚名，低电平有效的带 `~`，如 `U1.~G`、`U2.~G2A`；芯片隐藏的 VCC/GND 脚不用写。
 - 完整示例见 `specs/实验二_5-2_8选1数据选择器分析.json`。
+
+写了 `nets` 时必须同时写 `truth`，给出每个指示灯的期望输出，可以写表达式，也可以写表格串（S1 为最高位，`x` 表示无关项）：
+
+```json
+"truth": {"D": "S1 ^ S2 ^ S3", "Bo": "(~S1 & (S2 | S3)) | (S2 & S3)"}
+```
+
+`python speccheck.py spec.json` 不开 Multisim 就能核对接法和逻辑，通过时打印一张给人在 Multisim 里逐行测试用的表；`build.py` 开头也会自动跑它，不通过就不启动 Multisim。
 
 核对连通性（导出 Multisim 网表，与 `nets` 按引脚集合逐个比对，全部一致时退出码为 0）：
 
@@ -138,13 +152,16 @@ claude mcp add ms14gen -- python D:/路径/ms14gen/mcp_server.py
 
 | 工具 | 作用 |
 |---|---|
-| `build_circuit` | 按 spec 生成 `.ms14`（输出已存在时需 `overwrite=true`） |
+| `doctor` | 环境自检 |
+| `check_spec` | 不开 Multisim 检查 spec 的接法与逻辑 |
+| `build_circuit` | 按 spec 生成 `.ms14`（输出被别处保存过时需 `overwrite=true`） |
 | `check_connectivity` | 网表与 spec 的 `nets` 比对 |
 | `export_netlist` | 导出网表 |
 | `export_image` | 导出整页 PNG |
 | `export_figure` | 导出只含电路本身的截图 |
 | `insert_figure` | 可选：把截图插进实验报告 |
 | `list_components` | 列出元件 |
+| `restore_ws` | 还原旧文件里被压平的多行文本 |
 | `decode_ms14` / `encode_ms14` | `.ms14` 与 XML 互转 |
 
 ## 工作原理
@@ -162,7 +179,10 @@ claude mcp add ms14gen -- python D:/路径/ms14gen/mcp_server.py
 - 自动连线只在默认 A 纸（960×720）内布局，放不下时直接报错退出，不会改图纸尺寸。
 - 标签按 XML 坐标估算占位，开关切换键标签实际显示偏低，偶尔会被线压住，不影响连通性。
 - 仿真模型、开关交互模型、仿真设置是写在属性值里的多行文本，XML 解析会把其中的换行换成空格，SPICE 随即报 `Invalid subckt definition`、`Unmatched ".ENDS"` 等错误，开关拨不动。`msedit.py` 现在读写时保留这些字符，`base.ms14` 里早先被压平的 83 处也已还原，新生成的文件不受影响。2026-11-13 之前生成的旧文件可以用 `restore_ws.py` 以一份能正常仿真的电路为参考还原（`python restore_ws.py 旧文件.ms14 还原.ms14 参考.ms14`）。网表核对和接口的 `RunSimulation` 都查不出这个问题，最终以 Multisim 里实际仿真为准。
-- 部分中文文件名会让 Multisim 接口抛 `AccessViolationException`，并留下无窗口的 `/SimServer` 进程；核对网表、导图前把文件复制成英文名。
+- 部分中文文件名会让 Multisim 接口抛 `AccessViolationException`，并留下无窗口的 `/SimServer` 进程；`msrun.py` 现在先把文件复制成英文名再交给接口，结束后清理本次新出现的进程。`lib` 在库里不存在时接口同样会崩溃，`build.py` 会指出是哪一项。
+- 每次调用结束都会关掉运行期间新出现的 Multisim 进程，所以调 Multisim 的命令不能并行运行。
+- 插报告前脚本会确认 `Word.Application` 指向 Microsoft Word、报告没被打开，并在报告旁的 `Legacy` 文件夹留一份备份。
+- 逻辑核对只覆盖内置模型的组合逻辑芯片；表外芯片只给提醒。网表核对、逻辑核对都不能代替在 Multisim 里实际仿真。
 
 ## 致谢
 

@@ -13,11 +13,13 @@ insert：在 --section 标题之后的第 --nth 个“电路图”小节下放�
 """
 import argparse
 import os
+import shutil
 import sys
-import tempfile
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import msrun  # noqa: E402
 import netcheck  # noqa: E402
 
 WHITE, GRID = (255, 255, 255), (150, 150, 150)   # 白底、网格点
@@ -46,19 +48,43 @@ def crop(src, dst):
 
 
 def image(ms14_path, out_png):
-    stem = os.path.join(tempfile.mkdtemp(), "page")
+    stem = os.path.join(msrun.ascii_dir(), "page")
     netcheck.run_report(ms14_path, "image", stem)
     if not os.path.exists(stem + ".png"):
         raise RuntimeError("Multisim 没有导出图片")
     return crop(stem + ".png", os.path.abspath(out_png))
 
 
+def word_server():
+    """注册表里 Word.Application 实际指向的程序。被 WPS 接管时这里不是 WINWORD.EXE。"""
+    import winreg
+    try:
+        clsid = winreg.QueryValue(winreg.HKEY_CLASSES_ROOT, r"Word.Application\CLSID")
+        return winreg.QueryValue(winreg.HKEY_CLASSES_ROOT, r"CLSID\%s\LocalServer32" % clsid)
+    except OSError:
+        return ""
+
+
 def insert(docx, png, section, nth=1, caption=None, anchor=None):
+    docx = os.path.abspath(docx)
+    srv = word_server()
+    if "WINWORD.EXE" not in srv.upper():
+        raise RuntimeError("Word.Application 没有指向 Microsoft Word（当前：%s），可能被 WPS 接管，拒绝插图" % (srv or "未注册"))
+    try:
+        open(docx, "r+b").close()
+    except PermissionError:
+        raise RuntimeError("报告正被别的程序（多半是 Word）打开：%s。请用户保存并关闭它后重试" % docx)
+    # 插图会直接保存报告，先在报告旁的 Legacy 文件夹里留一份备份
+    bak_dir = os.path.join(os.path.dirname(docx), "Legacy")
+    os.makedirs(bak_dir, exist_ok=True)
+    bak = os.path.join(bak_dir, "%s_插图前备份_%s.docx" % (os.path.splitext(os.path.basename(docx))[0],
+                                                       time.strftime("%Y%m%d-%H%M%S")))
+    shutil.copyfile(docx, bak)
     import win32com.client as wc
     w = wc.DispatchEx("Word.Application")   # 独立实例，不碰用户开着的 Word
     w.Visible = False
     try:
-        d = w.Documents.Open(os.path.abspath(docx))
+        d = w.Documents.Open(docx)
         ps = d.Paragraphs
         n = ps.Count
         i = next((k for k in range(1, n + 1) if ps(k).Range.Text.strip().startswith(section)), None)
@@ -119,7 +145,7 @@ def insert(docx, png, section, nth=1, caption=None, anchor=None):
         shp.Width = width
         d.Save()
         d.Close()
-        return "%s：%s 之后第 %d 个“%s”，宽 %.1f 磅" % (done, section, nth, anchor or "电路图", width)
+        return "%s：%s 之后第 %d 个“%s”，宽 %.1f 磅；插图前的备份：%s" % (done, section, nth, anchor or "电路图", width, bak)
     finally:
         w.Quit()
 
@@ -139,7 +165,14 @@ if __name__ == "__main__":
     b.add_argument("--caption")
     b.add_argument("--anchor", help="不按“电路图”小节找，改找包含这段文字的段落")
     args = ap.parse_args()
-    if args.cmd == "image":
-        print(image(args.ms14, args.png))
-    else:
-        print(insert(args.docx, args.png, args.section, args.nth, args.caption, args.anchor))
+    try:
+        if args.cmd == "image":
+            if not os.path.exists(args.ms14):
+                raise FileNotFoundError("文件不存在：" + args.ms14)
+            print(image(args.ms14, args.png))
+        else:
+            print(insert(args.docx, args.png, args.section, args.nth, args.caption, args.anchor))
+    except Exception as e:
+        print("结论：失败。%s: %s" % (type(e).__name__, e))
+        sys.exit(1)
+    print("结论：成功")

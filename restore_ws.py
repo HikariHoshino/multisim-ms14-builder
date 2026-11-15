@@ -22,6 +22,12 @@ def norm(v):
     return v.replace(b"\n", b" ").replace(b"\t", b" ")
 
 
+def flat_values(xml_bytes):
+    """仍像被压平的多行属性值（含 .ENDS 或 list{ 却没有换行），返回每个的开头 70 字节。"""
+    return [m.group(1)[:70] for m in re.finditer(rb'="([^"]*)"', xml_bytes)
+            if b"\n" not in m.group(1) and (b".ENDS" in m.group(1) or b"list{" in m.group(1))]
+
+
 def restore(target, out, refs):
     table = {}
     for r in refs:
@@ -42,8 +48,7 @@ def restore(target, out, refs):
         return m.group(0)
 
     b = re.sub(rb'="([^"]*)"', sub, b)
-    left = [m.group(1)[:70] for m in re.finditer(rb'="([^"]*)"', b)
-            if b"\n" not in m.group(1) and (b".ENDS" in m.group(1) or b"list{" in m.group(1))]
+    left = flat_values(b)
     open(out, "wb").write(ms14.encode(b))
     return len(table), hit, left
 
@@ -54,4 +59,6 @@ if __name__ == "__main__":
     print("参考值 %d，还原 %d，仍像被压平的 %d" % (n, hit, len(left)))
     for x in left[:10]:
         print("  ", x)
+    print("结论：成功" if not left else
+          "结论：失败。还有 %d 处没还原，再加一份含同类芯片、能正常仿真的电路作参考后重跑" % len(left))
     sys.exit(1 if left else 0)

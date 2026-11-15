@@ -16,18 +16,28 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import ms14  # noqa: E402
 import figure  # noqa: E402
+import msrun  # noqa: E402
 import netcheck  # noqa: E402
-
-PS32 = netcheck.PS32
+import restore_ws  # noqa: E402
 
 TOOLS = [
+    {"name": "doctor",
+     "description": "环境自检：Multisim 接口、32 位 PowerShell、底板完整性、Pillow、Word、残留进程。每次任务开始先调一次。",
+     "inputSchema": {"type": "object", "properties": {
+         "kill_orphans": {"type": "boolean", "description": "顺便关掉父进程已不在的 /SimServer 残留进程"}}}},
+    {"name": "check_spec",
+     "description": "不开 Multisim 检查 spec：写法、引脚名、开关和电源接法、信号源，并按芯片逻辑把每种开关组合"
+                    "与 truth 逐行比对，通过时附带给用户测试用的真值表。build_circuit 内部也会先跑这一步。",
+     "inputSchema": {"type": "object", "required": ["spec"], "properties": {
+         "spec": {"type": "string", "description": "spec JSON 文件路径"}}}},
     {"name": "build_circuit",
-     "description": "按 spec JSON 生成 ms14：放好元件；spec 里写了 nets 时自动布局并连好线（A 纸）。"
-                    "需要本机 Multisim 14，约 30～60 秒。",
+     "description": "按 spec JSON 生成 ms14：先跑 check_spec，再放好元件；spec 里写了 nets 时自动布局并连好线（A 纸），"
+                    "写出前自查多行文本和元件。需要本机 Multisim 14，约 15～60 秒。",
      "inputSchema": {"type": "object", "required": ["spec", "output"], "properties": {
          "spec": {"type": "string", "description": "spec JSON 文件路径"},
          "output": {"type": "string", "description": "输出 .ms14 路径"},
-         "overwrite": {"type": "boolean", "description": "输出已存在时是否覆盖，默认 false"}}}},
+         "overwrite": {"type": "boolean", "description": "输出已存在且不是本工具上次写出的原样时，是否仍覆盖。"
+                                                         "只有用户明确同意后才传 true，默认 false"}}}},
     {"name": "check_connectivity",
      "description": "用 Multisim 导出网表，与 spec 的 nets 逐个网络比对，返回缺少和多出的网络。",
      "inputSchema": {"type": "object", "required": ["ms14", "spec"], "properties": {
@@ -56,6 +66,12 @@ TOOLS = [
     {"name": "list_components",
      "description": "用 Multisim 打开文件，列出元件名。",
      "inputSchema": {"type": "object", "required": ["ms14"], "properties": {"ms14": {"type": "string"}}}},
+    {"name": "restore_ws",
+     "description": "修 2026-11-13 之前生成的旧文件：以能正常仿真的参考电路还原被压平的多行文本（仿真报 Unmatched .ENDS、"
+                    "开关拨不动时用）。返回还原数和仍像被压平的数，后者为 0 才算成功。",
+     "inputSchema": {"type": "object", "required": ["ms14", "output", "refs"], "properties": {
+         "ms14": {"type": "string"}, "output": {"type": "string"},
+         "refs": {"type": "array", "items": {"type": "string"}, "description": "参考电路路径，可含本目录的 base.ms14"}}}},
     {"name": "decode_ms14",
      "description": "把 ms14 解压成 XML 文本文件，不需要 Multisim。",
      "inputSchema": {"type": "object", "required": ["ms14", "output"], "properties": {
@@ -70,18 +86,29 @@ TOOLS = [
 
 def _no_clobber(path, args):
     if os.path.exists(path) and not args.get("overwrite"):
-        raise ValueError("%s 已存在。先确认用户没在 Multisim 里改过它，再传 overwrite=true" % path)
+        raise ValueError("%s 已存在。先问用户能否覆盖，同意后再传 overwrite=true" % path)
+
+
+def _py(script, *args, timeout=600):
+    res = subprocess.run([sys.executable, os.path.join(HERE, script), *args],
+                         capture_output=True, text=True, encoding="utf-8", errors="replace",
+                         timeout=timeout, env=dict(os.environ, PYTHONIOENCODING="utf-8"))
+    if res.returncode:
+        raise RuntimeError((res.stdout + res.stderr)[-3000:])
+    return res.stdout[-3000:]
 
 
 def call(name, a):
+    if name == "doctor":
+        return _py("doctor.py", *(["--kill-orphans"] if a.get("kill_orphans") else []))
+    if name == "check_spec":
+        return _py("speccheck.py", a["spec"])
     if name == "build_circuit":
+        return _py("build.py", a["spec"], a["output"], *(["--force"] if a.get("overwrite") else []))
+    if name == "restore_ws":
         _no_clobber(a["output"], a)
-        res = subprocess.run([sys.executable, os.path.join(HERE, "build.py"), a["spec"], a["output"]],
-                             capture_output=True, text=True, encoding="utf-8", errors="replace",
-                             timeout=600, env=dict(os.environ, PYTHONIOENCODING="utf-8"))
-        if res.returncode or not os.path.exists(a["output"]):
-            raise RuntimeError((res.stdout + res.stderr)[-3000:])
-        return res.stdout[-3000:]
+        n, hit, left = restore_ws.restore(a["ms14"], a["output"], a["refs"])
+        return {"参考值": n, "还原": hit, "仍像被压平的": len(left), "样例": [x.decode("ascii", "replace") for x in left[:5]]}
     if name == "check_connectivity":
         spec = json.load(open(a["spec"], encoding="utf-8"))
         return netcheck.compare(netcheck.netlist(a["ms14"]), spec["nets"])
@@ -99,9 +126,7 @@ def call(name, a):
     if name == "insert_figure":
         return figure.insert(a["docx"], a["png"], a["section"], a.get("nth", 1), a.get("caption"), a.get("anchor"))
     if name == "list_components":
-        res = subprocess.run([PS32, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
-                              os.path.join(HERE, "check.ps1"), os.path.abspath(a["ms14"])],
-                             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
+        res = msrun.run_ps("check.ps1", msrun.ascii_copy(os.path.abspath(a["ms14"])))
         return res.stdout or res.stderr
     if name == "decode_ms14":
         open(a["output"], "wb").write(ms14.decode(open(a["ms14"], "rb").read()))

@@ -119,6 +119,12 @@ def extent(rect, boxes):
 
 
 # ---------- 走线 ----------
+def _fail(msg, net):
+    e = RuntimeError(msg)
+    e.net = net         # 哪个网络走不通，build.py 据此调整布线顺序重试
+    return e
+
+
 class Router:
     def __init__(self, rects, labels=(), margin=6):
         """rects: [(x0, y0, x1, y1)] 元件本体；labels: 标签显示框，走线尽量绕开（单位为 Multisim 坐标）。"""
@@ -202,7 +208,7 @@ class Router:
             if first in tree or self._free(first, 0 if d[1] == 0 else 1, net):
                 openq.append((h(first) + (0 if d == d0 else COST_BEND), 0, first, d, (start, None)))
         if not openq:
-            raise RuntimeError("引脚出口被堵：%s %s" % (net, start))
+            raise _fail("引脚出口被堵：%s %s" % (net, start), net)
         prev = {}
         best = {}
         while openq:
@@ -250,7 +256,7 @@ class Router:
                     continue
                 best[(n, nd)] = ng
                 heapq.heappush(openq, (ng + h(n), ng, n, nd, key))
-        raise RuntimeError("走不通：网络 %s 引脚 %s" % (net, start))
+        raise _fail("走不通：网络 %s 引脚 %s" % (net, start), net)
 
     def _trace(self, prev, key, start):
         path = [key[0]]
