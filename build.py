@@ -94,6 +94,17 @@ def set_key(c, name, key):
         e.attrib["Output"] = re.sub(r"= \w ", "= %s " % key, e.attrib["Output"])
 
 
+def set_freq(c, name, freq):
+    """时钟源频率：参数表第 2 项（parameters 存带 SI 前缀的写法如 1k，doubles 存去掉前缀的数），以及符号上的数值文字。"""
+    num = freq[:-3] if freq.endswith("kHz") else freq[:-2]
+    it = c.components()[name]
+    pl = it[0].find(".//CiaParamList")
+    pl.find("parameters")[1].attrib["Value"] = "&ASC" + num + ("k" if freq.endswith("kHz") else "")
+    pl.find("doubles")[1].attrib["Value"] = num
+    for e in c.graphic_of(it).iter("CIITSymTextCompValue"):
+        e.attrib["Output"] = re.sub(r"^&ASC[\d.]+k?Hz", "&ASC" + freq, e.attrib["Output"])
+
+
 def geometry(c):
     """{元件名: ({引脚名: (PortID, 连接器 Item, x, y)}, 本体矩形)}"""
     ports = {it.get("CiID"): it[0].get("LocalName").replace("&ASC", "")
@@ -156,7 +167,7 @@ def arrange_wired(c, spec):
     # 放在开关和芯片之间一列；有芯片时芯片一列，各列竖直居中，列与列之间留走线通道
     sw_right = max(geometry_of(c, s)[0]["2"][2] for s in switches)
     chips = [p["name"] for p in parts if p["role"] == "chip"]
-    gates = [p["name"] for p in parts if p["role"] == "gate"]
+    gates = [p["name"] for p in parts if p["role"] in ("gate", "clock")]     # 时钟源和门一样按信号流向放
     chip_out = set()
     for ch in chips:
         pins, rect = geometry_of(c, ch)
@@ -175,6 +186,11 @@ def arrange_wired(c, spec):
         # 每根线一条竖道，再加芯片引脚门口保留的 2 格；线少时也至少留 8 格，否则拐不开
         return max(n + 2, 8) * G
 
+    def vpins(s):
+        """上下边有引脚（如触发器的 ~PR、~CLR）；隐藏的电源脚不算。"""
+        pins, rect = geometry_of(c, s)
+        return any(v[3] <= rect[1] or v[3] >= rect[3] for k, v in pins.items() if k not in ("VCC", "GND"))
+
     n_sig = sum(1 for refs in nets.values() if any(r.split(".", 1)[1] == "2" and r.startswith("S") for r in refs))
     right = sw_right
     for col, n in ((pre, n_sig), (chips, n_sig + links(pre, chips)), (post, links(chips, post))):
@@ -182,25 +198,44 @@ def arrange_wired(c, spec):
             continue
         cx = right + channel(n)
         exts = {s: display_extent(c, s) for s in col}
-        total = sum(e[3] - e[1] for e in exts.values()) + 2 * G * (len(col) - 1)
+        # 上下相邻的两个元件中有一个上下边有引脚时，两个引脚面对面，中间留 6 格走线通道，否则 2 格
+        gaps = [6 * G if vpins(a) or vpins(b) else 2 * G for a, b in zip(col, col[1:])] + [0]
+        total = sum(e[3] - e[1] for e in exts.values()) + sum(gaps)
         y = max(y0 + 2 * G, (y0 + y1 - total) / 2)
-        for s in col:
+        for s, gap in zip(col, gaps):
             e, rect = exts[s], geometry_of(c, s)[1]
             c.move(s, snap(cx - rect[0]), snap(y - e[1]))
             e = display_extent(c, s)
             right = max(right, e[2])
-            y = e[3] + 2 * G
+            y = e[3] + gap
     # 指示灯：按驱动线从上到下排序；上面一行引脚朝下、线从下方直上接入；下面一行线从侧面接入
     probes = [p["name"] for p in parts if p["role"] == "probe"]
-    if not probes:
+    displays = [p["name"] for p in parts if p["role"] == "display"]
+    if not probes and not displays:
         return
     drive = {}
     for refs in nets.values():
         names = [r.split(".", 1) for r in refs]
         for comp, pin in names:
-            if comp in probes:
-                ys = [geometry_of(c, o)[0][p][3] for o, p in names if o != comp]
-                drive[comp] = min(ys) if ys else 0
+            if comp in probes or comp in displays:
+                ys = [geometry_of(c, o)[0][p][3] for o, p in names if o not in probes + displays]
+                drive[comp] = min(ys + [drive.get(comp, 1e9)]) if ys else drive.get(comp, 0)
+    top = min(drive.get(p, y1) for p in probes + displays) - 3 * G
+    x_end = right + 2 * G
+    if probes:
+        x_end = place_probes(c, probes, drive, right, top, x1)
+    # 数码管：引脚都在底边，排在指示灯右边，引脚与指示灯引脚同高，线从下方接入
+    for d in sorted(displays, key=lambda p: drive.get(p, 0)):
+        e = display_extent(c, d)
+        put_pin(c, d, "4", x_end + 2 * G + geometry_of(c, d)[0]["4"][2] - e[0], top)
+        x_end = display_extent(c, d)[2]
+        if x_end > x1:
+            sys.exit("结论：失败。数码管放不下，A 纸太窄：%d 个" % len(displays))
+
+
+def place_probes(c, probes, drive, right, top, x1):
+    """指示灯按驱动线从上到下排序；上面一行引脚朝下、线从下方直上接入；下面一行线从侧面接入。返回占到的最右 x。"""
+    G = LAYOUT["grid"]
     order = sorted(probes, key=lambda p: drive.get(p, 0))
     e = display_extent(c, probes[0])
     ppx, ppy = geometry_of(c, probes[0])[0]["1"][2:]
@@ -217,11 +252,12 @@ def arrange_wired(c, spec):
             sys.exit("结论：失败。指示灯太多，A 纸放不下：%d 个" % len(order))
     ys = [drive[p] for p in order]
     for k, p in enumerate(rows[0]):
-        put_pin(c, p, "1", start + off_x + k * step, min(ys) - 3 * G)
+        put_pin(c, p, "1", start + off_x + k * step, top)
     if len(rows) > 1:
         low = max(ys) + 2 * G + (ppy - e[1])
         for k, p in enumerate(rows[1]):
             put_pin(c, p, "1", start + off_x + k * step, low)
+    return max(display_extent(c, p)[2] for p in probes)
 
 
 def wire_all(c, nets):
@@ -405,6 +441,8 @@ def main(spec_path, out_path, force=False):
         if n != p["name"]:
             rename(c, n, p["name"])
         names[p["name"]] = p
+        if p.get("freq"):
+            set_freq(c, p["name"], p["freq"])
     print("== 第 3 步：摆位置%s" % ("、自动连线" if spec.get("nets") else ""))
     arrange(c, spec)
     data = ms14.encode(c.tobytes())
@@ -456,7 +494,7 @@ def arrange(c, spec):
     # 门电路：芯片下方一行
     x, gy = L["sw_x"] + L["col_gap"], bottom + L["row_gap"]
     for p in parts:
-        if p["role"] == "gate":
+        if p["role"] in ("gate", "clock"):
             w, h = c.size(p["name"])
             place(c, p["name"], x, gy)
             right = max(right, x + w)
@@ -464,7 +502,7 @@ def arrange(c, spec):
     # 指示灯：最右一列，固定间距
     k = 0
     for p in parts:
-        if p["role"] == "probe":
+        if p["role"] in ("probe", "display"):
             place(c, p["name"], right + L["probe_gap"], L["chip_y"] + k * L["probe_step"])
             k += 1
 

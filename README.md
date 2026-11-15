@@ -54,7 +54,7 @@ JSON 只写有哪些元件，不写坐标：
 
 - `switches`：输入开关（SPDT）个数，切换键依次为 A、B、C……
 - `lib`：Multisim 元件库里的 组 / 系列 / 型号，与“放置元件”对话框里看到的一致。
-- `role`：`chip` 主芯片、`gate` 门电路、`probe` 指示灯，决定摆放位置。
+- `role`：`chip` 主芯片、`gate` 门电路、`probe` 指示灯、`display` 十六进制数码管、`clock` 时钟源，决定摆放位置；`clock` 可加 `"freq": "1Hz"` 设频率。
 - `name`：生成后的元件编号（RefDes），指示灯可以直接写输出名。
 
 ### 自动连线
@@ -82,7 +82,17 @@ JSON 只写有哪些元件，不写坐标：
 "truth": {"D": "S1 ^ S2 ^ S3", "Bo": "(~S1 & (S2 | S3)) | (S2 & S3)"}
 ```
 
-`python speccheck.py spec.json` 不开 Multisim 就能核对接法和逻辑，通过时打印一张给人在 Multisim 里逐行测试用的表；`build.py` 开头也会自动跑它，不通过就不启动 Multisim。
+时序电路（触发器、计数器、移位寄存器、时钟源，或门电路接成的反馈回路）改写 `test`：按顺序列出操作（`set` 拨开关、`pulse` 给一个或多个脉冲）和每步之后的期望输出，speccheck 用事件驱动仿真逐步核对。完整示例见 `specs/实验四_4_分频电路.json`，写法见 `AGENTS.md` 第 3.5 节。
+
+```json
+"test": [
+  {"set": {"S1": 0, "S2": 0}, "expect": {"Q1": 0, "Q2": 0}, "note": "清零"},
+  {"set": {"S1": 1, "S2": 1}},
+  {"pulse": "S3", "times": 4, "expect_each": {"Q1": [1, 0, 1, 0], "Q2": [0, 1, 1, 0]}}
+]
+```
+
+`python speccheck.py spec.json` 不开 Multisim 就能核对接法和逻辑，通过时打印一张给人在 Multisim 里逐行测试用的表（时序电路是逐步鼠标操作表：写明仿真前开关的初始位置，每个脉冲拆成“点到 1”“点回 0”两行，列出每行做完后全部开关的位置和各灯亮灭）；`build.py` 开头也会自动跑它，不通过就不启动 Multisim。
 
 核对连通性（导出 Multisim 网表，与 `nets` 按引脚集合逐个比对，全部一致时退出码为 0）：
 
