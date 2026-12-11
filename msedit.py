@@ -18,7 +18,8 @@ def _keep_ws(m):
 
 class Circuit:
     def __init__(self, xml_bytes):
-        self.root = ET.fromstring(re.sub(rb'="[^"]*"', _keep_ws, xml_bytes))
+        # 个别官方示例的说明文字里夹着空字节，Multisim 照读，XML 解析器不认
+        self.root = ET.fromstring(re.sub(rb'="[^"]*"', _keep_ws, xml_bytes.replace(b"\0", b"")))
         self.dg = self.root.find(".//CIITDiagram")
         self.elements = self.dg.find("Elements")
         self.graphics = self.dg.find("Components/CODComposite/Objects")
@@ -164,7 +165,7 @@ class Circuit:
                         continue
                     if v in swap:
                         e.attrib[k] = swap[v]
-                    elif re.match(r"&ASC\s*\.(MODEL|SUBCKT)\b", v, re.I):
+                    elif v.startswith("&ASC") and re.search(r"^(?:&ASC)?\s*\.(MODEL|SUBCKT)\b", v, re.I | re.M):
                         e.attrib[k] = "&ASC" + ndata
         local = "%s__%s__1" % (nmid, nlib[1])
         same = next((it for it in self.elements.findall("Item[@Class='CiModel']")
@@ -174,13 +175,13 @@ class Circuit:
             same = copy.deepcopy(self.elements.find("Item[@CiID='%s']" % mid))
             same.attrib["CiID"] = str(self.new_id())
             same[0].attrib["LocalName"] = "&ASC" + local
-            text = re.sub(r"^(\s*\.(?:MODEL|SUBCKT)\s+)(\S+)", lambda m: m.group(1) + local, ndata, count=1, flags=re.I)
+            text = re.sub(r"^(\s*\.(?:MODEL|SUBCKT)\s+)(\S+)", lambda m: m.group(1) + local, ndata, count=1, flags=re.I | re.M)
             for e in same.iter():
                 for k in ("Value", "String"):
                     v = e.attrib.get(k)
                     if v is None:
                         continue
-                    if re.match(r"&ASC\s*\.(MODEL|SUBCKT)\b", v, re.I):
+                    if v.startswith("&ASC") and re.search(r"^(?:&ASC)?\s*\.(MODEL|SUBCKT)\b", v, re.I | re.M):
                         e.attrib[k] = "&ASC" + text
                     elif v in swap:
                         e.attrib[k] = swap[v]

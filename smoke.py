@@ -4,7 +4,7 @@
 模型文本坏掉），整个仿真就失败。只证明“能放、能连、模型能进仿真”，元件功能另由各题的 truth / test 核对。
 只测单单元元件；电源类（组 Sources）跳过，它们接地即短路；库里没有仿真模型的型号跳过。
 
-每个“符号 + 各脚叫法”组抽一个型号，组内优先选不是样本本身的型号（走派生）。结果逐条追加到 smoke.jsonl，重跑跳过已测的。
+每个“符号 + 各脚叫法”组抽一个型号，组内优先选不是样本本身的型号（走派生）；没有同符号样本、只能借用引脚叫法相同的样本的组也抽。结果逐条追加到 smoke.jsonl，重跑跳过已测的。
 会调 Multisim，不要和其他调 Multisim 的命令同时运行。
 
 用法：python smoke.py [最多测几个，默认 150]
@@ -25,22 +25,12 @@ OUT = os.path.join(HERE, "smoke.jsonl")
 WORK = os.path.join(HERE, "smoke_out")
 
 
-def no_model():
-    """库里仿真模型为空的型号（FPGA、单片机等只能画图、不能仿真），不参加冒烟验证。"""
-    rows = mslib.query("select g.Family_Group, f.Family_Name, c.Component_Name, iif(md.DATA is null, 0, len(md.DATA))" +
-                       mslib._FROM + " left join (SYS_MAPPING_COMP_MODEL mm left join SYS_MODEL md on md.MODEL_ID = mm.Model_ID)"
-                       " on mm.Component_ID = c.Component_ID")
-    size = {}
-    for g, f, n, l in rows:
-        k = "|".join((g, f, n.strip()))
-        size[k] = size.get(k, 0) + int(l or 0)
-    return {k for k, v in size.items() if v == 0}
-
-
 def candidates():
     bad = build.api_bad()
-    syms, donors, empty = mslib.symbols(), mslib.donors(), no_model()
-    have = {syms[k] for k in donors if k in syms}
+    syms, donors, empty = mslib.symbols(), mslib.donors(), mslib.no_model()
+    have = {syms[k] for k in donors if k in syms and k not in empty}   # 没有模型的空壳样本当不了供体
+    sig = lambda v: tuple(tuple(sorted(sec.split(":", 1)[1].split())) for sec in v.split(","))
+    have_sig = {sig(v) for v in have}        # 引脚叫法相同的样本也能借用（build.kin_donor 的第二档）
     groups = {}
     for g, f, n, _, sec, _ in mslib.catalog():
         key = "|".join((g, f, n))
@@ -49,7 +39,7 @@ def candidates():
         pins = s.split(":", 1)[1].split() if s.count(":") == 1 and "," not in s else []
         if g == "Sources" or not pins or key in empty or any("." in p for p in pins) or not build.needs_donor([g, f, n], bad):
             continue
-        if s in have:
+        if s in have or sig(s) in have_sig:
             groups.setdefault(s, []).append(([g, f, n], pins, key in donors))
     out = []
     rnd = random.Random(1)

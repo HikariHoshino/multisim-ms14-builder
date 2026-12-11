@@ -407,7 +407,16 @@ def kin_donor(lib, donors):
     syms, key = mslib.symbols(), "|".join(lib)
     if key not in syms:
         return None
+    empty = mslib.no_model()                 # 没有仿真模型的空壳型号不能当样本
+    donors = [d for d in donors if d not in empty]
     kin = [d for d in donors if syms.get(d) == syms[key]]
+    if not kin:
+        # 退一步：符号图形不同、但每个单元的引脚叫法完全相同（如带内置电阻的三极管与普通三极管都是 C B E）。
+        # 仿真模板按引脚名接线，仿真结果正确，只是图上画的是样本的符号
+        sig = lambda v: [sorted(sec.split(":", 1)[1].split()) for sec in v.split(",")]
+        kin = [d for d in donors if d in syms and sig(syms[d]) == sig(syms[key])]
+        if kin:
+            print("  %s 没有同符号的样本，借用引脚叫法相同的样本，图上符号与库里的画法不同" % " / ".join(lib))
     kin.sort(key=lambda d: d.split("|")[:2] != lib[:2])
     return kin[0].split("|") if kin else None
 

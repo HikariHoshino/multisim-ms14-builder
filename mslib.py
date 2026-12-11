@@ -228,6 +228,24 @@ def symbols():
     return dict(line.rstrip("\n").split("\t") for line in open(SYMBOLS, encoding="utf-8"))
 
 
+NOMODEL = os.path.join(HERE, "lib_nomodel.txt")
+
+
+def no_model():
+    """库里仿真模型为空的型号集合（FPGA、单片机等只能画图、不能仿真），不能当派生样本、也不参加冒烟验证。缓存在 lib_nomodel.txt。"""
+    if not os.path.exists(NOMODEL):
+        rows = query("select g.Family_Group, f.Family_Name, c.Component_Name, iif(md.DATA is null, 0, len(md.DATA))" + _FROM +
+                     " left join (SYS_MAPPING_COMP_MODEL mm left join SYS_MODEL md on md.MODEL_ID = mm.Model_ID)"
+                     " on mm.Component_ID = c.Component_ID")
+        size = {}
+        for g, f, n, l in rows:
+            k = "|".join((g, f, n.strip()))
+            size[k] = size.get(k, 0) + int(l or 0)
+        with open(NOMODEL, "w", encoding="utf-8") as w:
+            w.writelines(k + "\n" for k, v in sorted(size.items()) if v == 0)
+    return {line.rstrip("\n") for line in open(NOMODEL, encoding="utf-8")}
+
+
 def model(lib):
     """lib 的引脚顺序和仿真模型：{"pinout": [...], "models": [(单元序号, 模型名, SPICE 模板, 实例参数, 模型文本)],
     "manufacturer": …, "function": …}。"""

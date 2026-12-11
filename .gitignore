@@ -11,6 +11,7 @@ lib_catalog.tsv
 lib_catalog.tsv.tmp
 lib_symbols.tsv
 sections_cache.json
+lib_nomodel.txt
 # 扫描、收集、冒烟验证的运行日志与输出
 *.log
 harvest*.jsonl
