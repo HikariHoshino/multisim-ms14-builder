@@ -1,0 +1,19 @@
+{
+  "switches": 1,
+  "parts": [
+    {"name": "R1", "role": "part", "lib": ["Basic", "RESISTOR", "RESISTOR_VIRTUAL"], "value": "330"},
+    {"name": "LED1", "role": "led", "lib": ["Diodes", "LED", "LED_red"]}
+  ],
+  "nets": {
+    "NVCC": ["VCC.VCC", "S1.3"],
+    "N0": ["0.1", "S1.1", "LED1.K"],
+    "N1": ["S1.2", "R1.1"],
+    "N2": ["R1.2", "LED1.A"]
+  },
+  "step": "100us",
+  "test": [
+    {"set": {"S1": 0}, "expect": {"LED1": 0, "V(R1.1)": [-0.01, 0.01]}},
+    {"set": {"S1": 1}, "expect": {"LED1": 1, "V(R1.1)": 5, "V(LED1.A)": [1.6, 2.1], "I(R1.1)": [0.008, 0.011]}},
+    {"set": {"S1": 0}, "expect": {"LED1": 0}}
+  ]
+}

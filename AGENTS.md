@@ -16,7 +16,7 @@
 
 输出：一个 Multisim 14 的 `.ms14` 文件。元件已经放好、摆整齐、改好名字。写了 `nets` 时线也已经连好，并且工具已经替你核对过连通性和逻辑。
 
-你要做的：写 spec → 运行固定命令 → 看 `结论：` 行 → 最后让用户在 Multisim 里仿真确认。
+你要做的：写 spec → 运行固定命令 → 看 `结论：` 行 → 最后按项目根目录《测试规范.md》用 `simtest.py` 在后台仿真确认。
 
 ## 1. 检查环境（每次开始任务时做一次）
 
@@ -43,9 +43,20 @@ python doctor.py
 | `netcheck.py` | 让 Multisim 导出网表，与 spec 的 `nets` 比对 | 不改 |
 | `figure.py` | 导出裁好的电路图；可选插进实验报告 | 不改 |
 | `restore_ws.py` | 修 2026-11-13 之前生成的旧文件（第 6 节） | 不改 |
+| `simtest.py` | 后台仿真测试：用 Multisim 自己生成的完整仿真网表跑瞬态分析，时序电路按 `test`、组合电路按 `truth` 逐步核对，支持全部元件（项目根目录《测试规范.md》） | 只在扩展支持范围时改，改后先用 `checkall.py` 回归 |
+| `mkspec.py` | 从已有的 `.ms14`（如手工搭的电路）生成 spec 骨架，`truth`、`test` 另按题意补写 | 不改 |
+| `checkall.py` | 对 `specs` 里每份 spec 找到同名电路，依次跑三道关卡并汇总；`样例_*.json` 对应 `samples/` 下的样例电路 | 不改 |
+| `mslib.py` | Multisim 元件库目录：`python mslib.py 关键字` 查任意元件的 lib 和引脚名；另提供多单元元件的单元引脚映射、示例元件索引 | 不改 |
+| `api_bad.json` | Multisim 接口 ReplaceComponent 放不了的系列和型号，按 `libscan.py` 全库抽样实测生成，`build.py` 遇到接口崩溃时自动追加 | 不手改 |
+| `libscan.py`、`libscan.jsonl` | 全库扫描：每个系列抽 3 个型号让接口放，记录能放与崩溃 | 不改 |
+| `harvest.py`、`harvest.jsonl` | 为没有样本的“符号 + 各脚叫法”组用接口放一个型号，存进 `donors/harvest/` 供同符号派生；4 个 Multisim 并行，每个只清理自己启动的进程（`msrun.PARALLEL`） | 不改 |
+| `smoke.py`、`smoke.jsonl` | 批量冒烟验证：对只能移植或派生的型号各生成最小电路，跑 build、netcheck、simtest | 不改 |
+| `lib_symbols.tsv` | 全库每个型号的符号键缓存（`mslib.symbols`），删掉会自动重建 | 不改 |
+| `donors/` | 放手工搭好、含接口放不了的元件的 `.ms14`，`build.py` 从中移植元件 | 用户放文件 |
+| `samples/` | 工具自带的回归样例电路（模拟元件、多单元等） | 不改 |
 | `mcp_server.py` | MCP 服务（第 9 节） | 不改 |
-| `ms14.py`、`msedit.py`、`route.py`、`msrun.py` | 文件编解码、XML 编辑、布线、调用 Multisim 的公共部分 | 不改 |
-| `msapi.ps1`、`msreport.ps1`、`check.ps1` | 32 位 PowerShell 调 Multisim 接口 | 不改 |
+| `ms14.py`、`msedit.py`、`route.py`、`msrun.py` | 文件编解码、XML 编辑、布线、调用 Multisim 的公共部分（`msrun` 管常驻会话） | 不改 |
+| `msapi.ps1`、`msreport.ps1`、`msserver.ps1`、`check.ps1` | 32 位 PowerShell 调 Multisim 接口；`msserver.ps1` 是常驻会话 | 不改 |
 | `wire_templates.xml` | 写连线用的 XML 模板 | **绝对不改** |
 | `base.ms14` | 底板，所有元件从它派生。`build.py` 每次都核对它的哈希，被改动过就拒绝运行 | **绝对不改** |
 | `specs/*.json` | 每道题的 spec | 你新建的 spec 放这里 |
@@ -80,15 +91,15 @@ python doctor.py
 }
 ```
 
-顶层只能有 `switches`、`parts`、`nets`、`truth`、`test` 五个键。组合电路写 `truth`（第 3.3 节）；时序电路（含触发器、计数器、移位寄存器、时钟源，或门电路接成反馈回路，如 RS 触发器）写 `test`（第 3.5 节），两者不能同时写。
+顶层只能有 `switches`、`parts`、`nets`、`truth`、`test`、`step` 六个键，`step` 是 test 里每个动作之间的时长，默认 `"2us"`，模拟电路按时间常数放长（如 `"100us"`）。组合电路写 `truth`（第 3.3 节）；时序电路（含触发器、计数器、移位寄存器、时钟源，或门电路接成反馈回路，如 RS 触发器）写 `test`（第 3.5 节），两者不能同时写。
 
 ### 3.1 `switches` 和 `parts`
 
-- `switches`：输入开关（单刀双掷）的个数，1～26。生成后叫 S1、S2……，键盘切换键依次是 A、B、C……。开关不写进 `parts`。VCC 和地也不写进 `parts`，工具自动放。
+- `switches`：输入开关（单刀双掷）的个数，0～26。生成后叫 S1、S2……，键盘切换键依次是 A、B、C……。开关不写进 `parts`。VCC 和地也不写进 `parts`，工具自动放。开关想叫别的名字（如 A、B、C），写成名字列表 `["A", "B", "C"]`，`build.py` 照名字生成，`truth` 里的 S1、S2… 依次指列表里的开关；开关两个拨向端反接（3 脚接地、1 脚接电源）只给提醒。
 - `parts`：其余元件。同一种 role 按列表顺序排列。
-- `name`：字母开头的英文名，不能重复。芯片和门用 U1、U2……；指示灯直接用题目里的输出名，如 `D`、`Bo`、`Y`。不能用 `S数字`、`P数字`、`VCC`、`GND`、`0`。
-- `role`：`chip`（主芯片，如 138、151、153、283、85、74、76、160、194）、`gate`（门电路，如 00、04、20、86）、`probe`（指示灯）、`display`（十六进制数码管）、`clock`（时钟源）五选一。`clock` 可再写 `"freq"` 设定频率，写成 `"1Hz"`、`"1kHz"` 这样的字符串。
-- `lib`：Multisim 元件库的 组 / 系列 / 型号，只从下表照抄：
+- `name`：字母开头的英文名，不能重复（核对手工搭的电路时也接受中文名，如 `有效`）。芯片和门用 U1、U2……；指示灯直接用题目里的输出名，如 `D`、`Bo`、`Y`。不能用 `S数字`、`P数字`、`VCC`、`GND`、`0`。
+- `role`：`chip`（主芯片，如 138、151、153、283、85、74、76、160、194、555）、`gate`（门电路，如 00、04、20、86）、`probe`（指示灯）、`display`（十六进制数码管）、`clock`（时钟源）、`seg7`（七段数码管）、`led`（发光二极管）、`part`（其他元件：电阻、电容、电感、晶体管、运放等）八选一。`clock` 可再写 `"freq"` 设定频率，写成 `"1Hz"`、`"1kHz"` 这样的字符串。电阻、电容、电感用 `*_VIRTUAL` 型号再写 `"value"` 设定取值，如 `"330"`、`"4.7k"`、`"10n"`。
+- `lib`：Multisim 元件库的 组 / 系列 / 型号。常用的从下表照抄，表外的任何元件用 `python mslib.py 关键字` 在库目录里查（如 `python mslib.py LM555`、`python mslib.py LED_red`），输出里同时给出引脚名：
 
 | 元件 | lib |
 |---|---|
@@ -112,18 +123,29 @@ python doctor.py
 | 74LS74N 双 D 触发器（上升沿） | `["TTL", "74LS", "74LS74N"]` |
 | 74LS76N 双 JK 触发器（下降沿） | `["TTL", "74LS", "74LS76N"]` |
 | 74LS112N 双 JK 触发器（下降沿）※ | `["TTL", "74LS", "74LS112N"]` |
-| 74LS160N 同步十进制计数器 ※ | `["TTL", "74LS", "74LS160N"]` |
+| 74LS160N 同步十进制计数器 | `["TTL", "74LS", "74LS160N"]` |
 | 74LS161N 同步十六进制计数器 ※ | `["TTL", "74LS", "74LS161N"]` |
-| 74LS194N 双向移位寄存器 ※ | `["TTL", "74LS", "74LS194N"]` |
+| 74LS194N 双向移位寄存器 | `["TTL", "74LS", "74LS194N"]` |
+| 74LS47N BCD-七段译码器（输出低电平点亮）※ | `["TTL", "74LS", "74LS47N"]` |
+| 74LS148N 8-3 线优先编码器 ※ | `["TTL", "74LS", "74LS148N"]` |
+| 74LS51N 与或非门 ※ | `["TTL", "74LS", "74LS51N"]` |
 | 红色指示灯 | `["Indicators", "PROBE", "PROBE_DIG_RED"]` |
-| 十六进制数码管（4 位输入，role 用 `display`）※ | `["Indicators", "HEX_DISPLAY", "DCD_HEX"]` |
+| 十六进制数码管（4 位输入，role 用 `display`） | `["Indicators", "HEX_DISPLAY", "DCD_HEX"]` |
 | 时钟电压源（role 用 `clock`）※ | `["Sources", "SIGNAL_VOLTAGE_SOURCES", "CLOCK_VOLTAGE"]` |
+| 七段数码管共阳极 / 共阴极（role 用 `seg7`） | `["Indicators", "HEX_DISPLAY", "SEVEN_SEG_COM_A"]` / `…_COM_K` |
+| 电阻 / 电容 / 电感（role 用 `part`，配 `value`） | `["Basic", "RESISTOR", "RESISTOR_VIRTUAL"]` / `["Basic", "CAPACITOR", "CAPACITOR_VIRTUAL"]` / `["Basic", "INDUCTOR", "INDUCTOR_VIRTUAL"]` |
+| 红色发光二极管（role 用 `led`，引脚 A 阳极、K 阴极） | `["Diodes", "LED", "LED_red"]` |
+| 555 定时器（role 用 `chip`，电源脚 VCC、GND 画在符号上，照样连线） | `["Mixed", "TIMER", "LM555CN"]` |
 
-标 ※ 的元件 speccheck 已能核对逻辑，但还没有在 Multisim 里实际生成并仿真验证过；用到时生成后必须请用户仿真确认，出问题把完整输出交给用户。
+还可以用：贴片封装（型号以 D 结尾，如 `74LS00D`，逻辑与 N 封装相同）；PROBE 系列其他颜色的指示灯；门电路、触发器同一片里的第 2 个及以后的单元，引脚写成 `U1.2A`、`U1.~2CLR`（把第 1 个单元引脚名里的 1 换成单元序号）。七段数码管的 `test` 期望值写成 a～g 各段亮灭的 7 位串，如显示 0 写 `"1111110"`。
 
-表里没有的元件：让用户在 Multisim 的“放置元件”对话框里查到 组 / 系列 / 元件 三栏的名字告诉你，不要猜。这类元件 speccheck 不认识，只会给 `提醒：`，逻辑也核对不了。
+标 ※ 的元件 speccheck 已能核对逻辑，但还没有在 Multisim 里实际生成并仿真验证过；用到时生成后必须按《测试规范.md》仿真确认，出问题把完整输出交给用户。
 
-**门电路的规矩**：门电路芯片放进电路后只是其中一个门，引脚固定是 `1A`、`1B`……`1Y`。要用两个与非门，就在 `parts` 里放两个 74LS00N（如 U2、U3），不要写 `U2.2A`。
+表外的元件用 `mslib.py` 查到的 lib 直接写，库里查不到的 speccheck 报错。没有逻辑模型的元件（电阻、555、晶体管等）speccheck 跳过逻辑核对，期望值交给 simtest 用 Multisim 仿真核对，所以这类电路必须写 `test`，期望值可以写测量项（《测试规范.md》“支持范围”）。
+
+**元件怎么放进去**：`build.py` 先用 Multisim 接口 ReplaceComponent 放元件；接口放不了的系列记在 `api_bad.json`（普通电阻电容电感、部分晶体管、光耦等 37 个系列），这些元件从示例电路（Multisim 自带的示例、项目各实验的电路、`donors/` 文件夹）里找同型号的整个移植过来。示例里没有同型号时，改找符号相同、符号上各脚叫法也相同的样本型号移植，再把型号名、系列名、厂商、SPICE 模板和模型文本换成目标型号（同符号派生，数据取自元件库，2026-12-10 用 2N2369A 仿真验证）。`harvest.py` 已为没有样本的各组自动收集样本，存在 `donors/harvest/`。同组样本也找不到时 `build.py` 给出失败结论，请用户在 Multisim 里手工放一个该元件，保存成任意 `.ms14` 放进 `donors/` 再重跑。接口放其他元件时意外崩溃，`build.py` 把该型号记进 `api_bad.json` 后自动改用移植重来。
+
+**门电路的规矩**：一片门电路芯片里的门按单元生成：`nets` 里用到 `U2.2A`、`U2.3Y` 时，`build.py` 自动生成 U2B、U2C 这些单元，引脚号、仿真模板按库里的单元映射填写，网表里显示为 U2B 等。用两个与非门时，既可以写同一片的 `U2.1A`、`U2.2A`，也可以在 `parts` 里放两片 74LS00N。
 
 ### 3.2 `nets`：怎么连线（可选）
 
@@ -149,9 +171,17 @@ python doctor.py
 | 74LS160N、74LS161N | 预置数 `A` `B` `C` `D`（A 是最低位），使能 `ENP` `ENT`，`~LOAD` 同步置数，`~CLR` 异步清零，`CLK` 上升沿；输出 `QA`～`QD`、进位 `RCO` |
 | 74LS194N | 并行输入 `A`～`D`，右移输入 `SR`（移入 QA），左移输入 `SL`（移入 QD），方式 `S1` `S0`（S1 S0 = 00 保持、01 右移、10 左移、11 置数），`~CLR` 异步清零，`CLK` 上升沿；输出 `QA`～`QD` |
 | 数码管 DCD_HEX | `1`～`4`，`1` 是最低位（权 1），`4` 是最高位（权 8） |
+| 74LS47N | BCD 输入 `A` `B` `C` `D`（A 是最低位），`~LT` `~RBI` `~BI/RBO`；段输出 `OA`～`OG`（低电平点亮） |
+| 74LS148N | 输入 `D0`～`D7`（低电平有效，D7 优先），使能 `EI`；输出 `A2` `A1` `A0`（反码）、`GS`、`EO` |
+| 74LS51N | `1A`～`1F` → `1Y` = 非(1A·1B·1C + 1D·1E·1F)；`2A`～`2D` → `2Y` = 非(2A·2B + 2C·2D) |
+| 七段数码管 | 段脚 `A`～`G`，公共端 `COM` |
 | 时钟源 CLOCK_VOLTAGE | `1` 是输出，`2` 必须接地 |
+| 电阻、电容、电感 `*_VIRTUAL` | `1`、`2` |
+| 发光二极管 LED_red 等 | `A` 阳极，`K` 阴极 |
+| 555 定时器 LM555CN | `VCC` `GND` `RST` `CON` `THR` `TRI` `DIS` `OUT` |
+| 表外元件 | `python mslib.py 型号` 输出的“引脚”一栏 |
 
-名字里的 `~` 表示低电平有效（符号上画横线的脚）。芯片隐藏的 VCC、GND 电源脚不写，Multisim 自动接上。
+名字里的 `~` 表示低电平有效（符号上画横线的脚）。数字芯片隐藏的 VCC、GND 电源脚不写，Multisim 自动接上；555 这类电源脚画在符号上的芯片照样把 `U1.VCC`、`U1.GND` 写进电源和地网络。上面第 1 条以外的接法规则只对有逻辑模型的数字元件逐条检查，模拟元件的接法由 simtest 仿真把关。
 
 接法规则（speccheck 会逐条查）：
 
@@ -196,7 +226,7 @@ python speccheck.py specs/my_circuit.json
 
 每一步可加 `"note": "说明文字"`，会出现在测试表里。期望值：指示灯写 0、1，数码管写 0～15，不关心写 `"x"`。示例见 `specs/实验四_4_分频电路.json`。和 `truth` 一样，`test` 的期望值必须按题意推出，不能照着接线反推。
 
-speccheck 通过时打印逐步操作表：开头写明仿真前全部开关点到接地一侧，每个脉冲拆成“点到 1”“点回 0”两行，每行列出做完后全部开关的位置和各灯亮灭，变化处加粗。原样交给用户，用户按表用鼠标逐行点击开关核对。
+speccheck 通过时打印逐步操作表：开头写明仿真前全部开关点到接地一侧，每个脉冲拆成“点到 1”“点回 0”两行，每行列出做完后全部开关的位置和各灯亮灭，变化处加粗。`simtest.py` 按同一份 `test` 在后台自动核对。
 
 ## 4. 生成文件
 
@@ -220,9 +250,9 @@ python build.py specs/my_circuit.json "完整输出路径/my_circuit.ms14"
 | 1 | `python netcheck.py "输出.ms14" specs/my_circuit.json` | `结论：网表与 spec 一致` |
 | 2 | 不一致时：看 `missing`（spec 有、文件里没有）和 `extra`（文件里有、spec 没有），把输出原样交给用户，不要手改文件 | — |
 | 3 | 可选：`python figure.py image "输出.ms14" "电路图.png"` | `结论：成功` |
-| 4 | **必做**：请用户用 Multisim 打开文件，按 F5（或点仿真开关）启动仿真，按 speccheck 打印的测试表逐行拨开关、看指示灯 | 用户确认每行都对 |
+| 4 | **必做**：`python simtest.py "输出.ms14" specs/my_circuit.json`，做法与支持范围见项目根目录《测试规范.md》 | `结论：仿真结果与测试表全部一致` |
 
-第 4 步不能省：netcheck 只证明连线与 spec 一致，speccheck 只证明 spec 的逻辑与 `truth` 一致，两者都发现不了 Multisim 自己的仿真问题（如仿真报 SPICE 错误、开关拨不动），只有用户实际仿真能发现。交给用户时附上：文件路径、测试表、提醒“开关拨到 VCC 一侧为 1，灯亮为 1，切换键见表头”。用户报某一行不对时，只根据那一行定位问题。
+第 4 步不能省：netcheck 只证明连线与 spec 一致，speccheck 只证明 spec 的逻辑与 `truth` 一致，两者都发现不了 Multisim 自己的仿真问题。simtest 报某一步不一致时，只根据那一步定位问题。
 
 导电路图时输出只含电路本身（四周留一格白边），已放大 3 倍，不要再自己截屏或裁图。
 
@@ -254,9 +284,9 @@ python figure.py insert "完整路径\报告.docx" "完整路径\电路图.png" 
 | 4 | `python build.py spec.json 输出.ms14` | `结论：成功` |
 | 5 | `python netcheck.py 输出.ms14 spec.json` | `结论：网表与 spec 一致` |
 | 6 | 可选：`python figure.py image 输出.ms14 电路图.png`，再按 5.1 插报告 | 见 5.1 |
-| 7 | 交给用户仿真，附测试表 | 用户确认每行都对 |
+| 7 | `python simtest.py 输出.ms14 spec.json`，见《测试规范.md》 | `结论：仿真结果与测试表全部一致` |
 
-第 1、2 步是设计，需要你自己推导；第 3～6 步全是固定命令，第 7 步由用户完成。
+第 1、2 步是设计，需要你自己推导；第 3～7 步全是固定命令。
 
 ## 6. 出错了怎么办
 
@@ -278,11 +308,11 @@ python figure.py insert "完整路径\报告.docx" "完整路径\电路图.png" 
 
 ## 7. 绝对不要做的事
 
-1. **不要同时运行两个会调 Multisim 的命令**（build.py、netcheck.py、figure.py image、check.ps1、msreport.ps1）。每个命令结束时会关掉运行期间新出现的 Multisim 进程，并行运行会互相关掉对方。一个跑完再跑下一个。
+1. **不要同时运行两个会调 Multisim 的命令**（build.py、netcheck.py、figure.py image、simtest.py、mkspec.py、checkall.py、libscan.py、harvest.py、smoke.py、check.ps1、msreport.ps1），**包括别的会话里的**。每个命令结束时会关掉运行期间新出现的 Multisim 进程，并行运行会互相关掉对方，接口随之崩溃，build.py 还会把无辜的型号记进 `api_bad.json`、`.written.json` 也会被交替写乱（2026-12-10 两个会话混跑时出过这事）。一个跑完再跑下一个；开跑前先确认没有 multisim.exe 进程。
 2. **不要在没有用户同意时加 `--force`**，也不要先删掉输出文件来绕过覆盖检查。
 3. **不要强制结束用户自己开着的 Multisim 窗口**。需要清残留只用 `python doctor.py --kill-orphans`。
-4. **不要修改 `base.ms14`、`wire_templates.xml` 和任何脚本**。需要的功能没有，就告诉用户。
-5. **不要用 `ReplaceComponent` 直接替换芯片，不要自己另写调用 Multisim 接口的脚本**。只能替换开关类占位，替换芯片会让接口崩溃；COM 方法的返回值必须先赋给变量再用。`build.py` 已经按这些规矩做好。
+4. **不要修改 `base.ms14`、`wire_templates.xml` 和任何脚本**。需要的功能没有，就告诉用户。唯一例外是 `simtest.py`：按项目根目录《测试规范.md》扩展支持范围时可以修改，改后先用已确认正确的电路验证。
+5. **不要用 `ReplaceComponent` 直接替换芯片，不要自己另写调用 Multisim 接口的脚本**。只能替换开关类占位，替换芯片会让接口崩溃；COM 方法的返回值必须先赋给变量再用；接口放不了的系列（`api_bad.json`）改用元件移植。`build.py` 已经按这些规矩做好。
 6. **不要在 spec 里写坐标**。位置由 `build.py` 计算；要调布局，只改 `build.py` 里的 `LAYOUT` 常量，并告诉用户改了哪个值。
 7. **不要手工往 XML 里写连线或改生成的文件**。要改连线就改 spec 重新生成。
 8. **不要改图纸尺寸**。用户只用默认 A 纸。
@@ -300,6 +330,9 @@ python figure.py insert "完整路径\报告.docx" "完整路径\电路图.png" 
 7. 多行属性值：元件仿真模型（`.SUBCKT … .ENDS`）、开关交互模型（`* !!!BEGIN-INTERACT`）、仿真设置（`list{IsEnabled:long{0}` 换行 `gminsteps:long{10}` …）都是多行文本，Multisim 把换行原样写在属性值里。按 XML 标准，解析器会把属性里的每个换行、回车、制表符换成一个空格，写回后 SPICE 把多行语句当成一行解析而报错。`msedit.Circuit` 解析前已把属性里的这三种字符转义成 `&#10;` 等，写回时再还原成原始字符，与 Multisim 自己保存的格式一致。`base.ms14` 曾在这项修正之前被写回过，83 处这类文本被压平，2026-11-13 已用 `restore_ws.py` 从完好的文件找回（去掉空白后内容与修复前完全相同）。规范化是一个字符换一个空格，“压平后的样子”与原文一一对应，所以能精确还原。为防再次发生，`build.py` 写出前检查结果里有没有被压平的文本，并核对 `base.ms14` 的哈希。
 8. 部分中文文件名会让 Multisim 接口抛 `AccessViolationException`，PowerShell 直接崩溃、来不及清理，留下无窗口的 `/SimServer` 进程。`msrun.py` 因此先把文件复制成英文名再交给 Multisim，运行结束后由 Python 关掉本次新出现的 Multisim 进程。`lib` 在库里不存在时接口也是这样崩溃，`build.py` 据已经替换成功的占位推断是哪一项。
 9. 覆盖保护：`build.py` 把每次写出的文件路径和哈希记在本目录的 `.written.json`。输出文件已存在时，哈希与记录相同才直接覆盖；不同说明文件在别处被保存过，需要 `--force`。
+10. 元件移植：`msedit.adopt` 把示例电路里的元件连同引脚、符号整个搬进来，全部 ID 换新，元件的所属电路（`Circuit`）改指本电路，仿真模型（`CiModel`，电路级对象）本电路有同名的就共用，没有就一起搬进来挂到 `CiCircuit` 的模型列表。所属电路不改指时文件能打开、能导网表，但 Multisim 关闭文件时访问越界崩溃。取值由 `msapi.ps1` 的 `VAL` 行调接口 `RLCValue` 设定。
+11. 多单元元件：一片芯片的第 2 个及以后的单元在文件里是一个独立元件，端口仍叫 1A、1B……，单元身份只记在 RefDes 管理器的记录里：编号与第 1 个单元相同，`IRSection` 写单元字母，`IRSectionID` 写单元序号，`SpiceTemplate` 换成该单元的引脚名和实例后缀，`PinOrderIR`、`PinNumbersIR` 写该单元的引脚名和物理引脚号。引脚名和引脚号取自库里的 `SYS_MAPPING_COMP_SYMBOL`（各单元引脚名）和 `SYS_MAPPING_COMP_PACKAGE`（按元件 `Pinout` 逻辑顺序给出的物理引脚号），由 `mslib.sections` 查询并缓存；推导规则已用项目里手工搭的电路逐项核对（引脚 41 处、模板 14 处全部一致）。
+12. 常驻会话：`msserver.ps1` 启动一次 Multisim，之后逐条执行 `netlist`、`deck`、`sim` 命令，`msrun.call` 驱动它。导网表和导仿真网表用会话 main，跑仿真用会话 sim：同一个 Multisim 跑过原生仿真后，再跑命令行瞬态分析会卡死。会话中途崩溃时自动换新会话重做一次，每个会话只关自己启动的进程。
 
 ## 9. MCP 服务
 

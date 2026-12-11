@@ -1,0 +1,25 @@
+{
+  "switches": 0,
+  "parts": [
+    {"name": "U1", "role": "chip", "lib": ["Mixed", "TIMER", "LM555CN"]},
+    {"name": "R1", "role": "part", "lib": ["Basic", "RESISTOR", "RESISTOR_VIRTUAL"], "value": "1k"},
+    {"name": "R2", "role": "part", "lib": ["Basic", "RESISTOR", "RESISTOR_VIRTUAL"], "value": "10k"},
+    {"name": "C1", "role": "part", "lib": ["Basic", "CAPACITOR", "CAPACITOR_VIRTUAL"], "value": "10n"},
+    {"name": "C2", "role": "part", "lib": ["Basic", "CAPACITOR", "CAPACITOR_VIRTUAL"], "value": "10n"},
+    {"name": "R3", "role": "part", "lib": ["Basic", "RESISTOR", "RESISTOR_VIRTUAL"], "value": "330"},
+    {"name": "LED1", "role": "led", "lib": ["Diodes", "LED", "LED_red"]}
+  ],
+  "nets": {
+    "NVCC": ["VCC.VCC", "U1.VCC", "U1.RST", "R1.1"],
+    "N0": ["0.1", "U1.GND", "C1.2", "C2.2", "LED1.K"],
+    "NDIS": ["R1.2", "U1.DIS", "R2.1"],
+    "NTH": ["R2.2", "U1.THR", "U1.TRI", "C1.1"],
+    "NCON": ["U1.CON", "C2.1"],
+    "NOUT": ["U1.OUT", "R3.1"],
+    "NLED": ["R3.2", "LED1.A"]
+  },
+  "step": "100us",
+  "test": [
+    {"wait": "3ms", "label": "起振后", "expect": {"F(U1.OUT)": [6000, 7700]}}
+  ]
+}

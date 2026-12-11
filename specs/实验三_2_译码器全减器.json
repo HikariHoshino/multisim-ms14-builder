@@ -1,25 +1,40 @@
 {
   "switches": 3,
   "parts": [
-    {"name": "U1", "role": "chip",  "lib": ["TTL", "74LS", "74LS138N"]},
-    {"name": "U2", "role": "gate",  "lib": ["TTL", "74LS", "74LS20N"]},
-    {"name": "U3", "role": "gate",  "lib": ["TTL", "74LS", "74LS20N"]},
-    {"name": "D",  "role": "probe", "lib": ["Indicators", "PROBE", "PROBE_DIG_RED"]},
-    {"name": "Bo", "role": "probe", "lib": ["Indicators", "PROBE", "PROBE_DIG_RED"]}
+    {
+      "name": "U1",
+      "role": "chip",
+      "lib": ["TTL", "74LS", "74LS138N"]
+    },
+    {
+      "name": "U2",
+      "role": "gate",
+      "lib": ["TTL", "74LS", "74LS20N"]
+    },
+    {
+      "name": "D",
+      "role": "probe",
+      "lib": ["Indicators", "PROBE", "PROBE"]
+    },
+    {
+      "name": "Bo",
+      "role": "probe",
+      "lib": ["Indicators", "PROBE", "PROBE"]
+    }
   ],
   "nets": {
-    "VCC": ["VCC.VCC", "S1.3", "S2.3", "S3.3", "U1.G1"],
-    "0":   ["0.1", "S1.1", "S2.1", "S3.1", "U1.~G2A", "U1.~G2B"],
-    "A":   ["S1.2", "U1.C"],
-    "B":   ["S2.2", "U1.B"],
-    "C":   ["S3.2", "U1.A"],
-    "Y1":  ["U1.Y1", "U2.1A", "U3.1A"],
-    "Y2":  ["U1.Y2", "U2.1B", "U3.1B"],
-    "Y3":  ["U1.Y3", "U3.1C"],
-    "Y4":  ["U1.Y4", "U2.1C"],
-    "Y7":  ["U1.Y7", "U2.1D", "U3.1D"],
-    "Dn":  ["U2.1Y", "D.1"],
-    "Bon": ["U3.1Y", "Bo.1"]
+    "N0": ["0.1", "S1.1", "S2.1", "S3.1", "U1.~G2A", "U1.~G2B"],
+    "N1": ["U1.Y4", "U2.1C"],
+    "N2": ["S2.2", "U1.B"],
+    "N3": ["S1.2", "U1.C"],
+    "N4": ["U1.Y1", "U2.1A", "U2.2A"],
+    "N5": ["U1.Y2", "U2.1B", "U2.2B"],
+    "N6": ["S3.2", "U1.A"],
+    "N7": ["U1.Y7", "U2.1D", "U2.2D"],
+    "N8": ["U1.Y3", "U2.2C"],
+    "N9": ["D.1", "U2.1Y"],
+    "N10": ["Bo.1", "U2.2Y"],
+    "NVCC": ["S1.3", "S2.3", "S3.3", "U1.G1", "VCC.VCC"]
   },
   "truth": {
     "D": "S1 ^ S2 ^ S3",

@@ -1,0 +1,128 @@
+{
+ "switches": [
+  "R",
+  "D",
+  "CLK"
+ ],
+ "parts": [
+  {
+   "name": "U1",
+   "role": "chip",
+   "lib": [
+    "TTL",
+    "74LS",
+    "74LS74N"
+   ]
+  },
+  {
+   "name": "Q1",
+   "role": "probe",
+   "lib": [
+    "Indicators",
+    "PROBE",
+    "PROBE_DIG_RED"
+   ]
+  },
+  {
+   "name": "Q2",
+   "role": "probe",
+   "lib": [
+    "Indicators",
+    "PROBE",
+    "PROBE_DIG_RED"
+   ]
+  }
+ ],
+ "nets": {
+  "NVCC": [
+   "VCC.VCC",
+   "R.3",
+   "D.3",
+   "CLK.3",
+   "U1.~1PR",
+   "U1.~2PR"
+  ],
+  "N0": [
+   "0.1",
+   "R.1",
+   "D.1",
+   "CLK.1"
+  ],
+  "NR": [
+   "R.2",
+   "U1.~1CLR",
+   "U1.~2CLR"
+  ],
+  "ND": [
+   "D.2",
+   "U1.1D"
+  ],
+  "NCLK": [
+   "CLK.2",
+   "U1.1CLK",
+   "U1.2CLK"
+  ],
+  "NQ1": [
+   "U1.1Q",
+   "U1.2D",
+   "Q1.1"
+  ],
+  "NQ2": [
+   "U1.2Q",
+   "Q2.1"
+  ]
+ },
+ "test": [
+  {
+   "set": {
+    "R": 0,
+    "D": 0,
+    "CLK": 0
+   },
+   "expect": {
+    "Q1": 0,
+    "Q2": 0
+   }
+  },
+  {
+   "set": {
+    "R": 1
+   },
+   "expect": {
+    "Q1": 0,
+    "Q2": 0
+   }
+  },
+  {
+   "set": {
+    "D": 1
+   }
+  },
+  {
+   "pulse": "CLK",
+   "expect": {
+    "Q1": 1,
+    "Q2": 0
+   }
+  },
+  {
+   "set": {
+    "D": 0
+   }
+  },
+  {
+   "pulse": "CLK",
+   "expect": {
+    "Q1": 0,
+    "Q2": 1
+   }
+  },
+  {
+   "pulse": "CLK",
+   "expect": {
+    "Q1": 0,
+    "Q2": 0
+   }
+  }
+ ]
+}

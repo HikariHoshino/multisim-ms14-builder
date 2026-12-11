@@ -86,6 +86,108 @@ class Circuit:
         self.move(new_name, dx, dy)
         return comp
 
+    def adopt(self, donor, name, new_name):
+        """把另一个电路 donor 里的元件 name 连同端口、符号整个搬进来，改名 new_name。用于接口放不了的元件
+        （普通电阻电容电感、部分晶体管等）：先从示例电路搬一个同系列的元件，再交给接口换成目标型号。
+        返回搬过来的元件里引用了、本电路却没有的 ID（应为空）。"""
+        src = donor.components()[name]
+        clones = [copy.deepcopy(p) for p in [src] + donor.ports_of(src) + [donor.graphic_of(src)]]
+        remap = {}
+        for c in clones:
+            for e in c.iter():
+                for k in ID_ATTRS:
+                    v = e.attrib.get(k)
+                    if v and v.isdigit():
+                        remap.setdefault(v, str(self.new_id()))
+        dangling = set()
+        for c in clones:
+            for e in c.iter():
+                for k in ID_ATTRS + REF_ATTRS:
+                    v = e.attrib.get(k)
+                    if v in remap:
+                        e.attrib[k] = remap[v]
+                    elif v and v.isdigit() and int(v) not in self.used:
+                        dangling.add(v)
+        comp, *ports, gfx = clones
+        comp[0].attrib["SymCompID"] = gfx.attrib["ID"]    # 示例电路里这个引用有的是旧值，以符号自身的 ID 为准
+        dangling.discard(src[0].attrib.get("SymCompID"))
+        # 元件所属电路要指向本电路，否则 Multisim 关闭文件时访问越界崩溃；仿真模型（CiModel）是电路级对象，
+        # 本电路已有同名模型就共用，没有就连同模型一起搬过来，挂进本电路的模型列表
+        circ = self.elements.find("Item[@Class='CiCircuit']").attrib["CiID"]
+        comp[0].attrib["Circuit"] = circ
+        dangling.discard(src[0].attrib.get("Circuit"))
+        mid = src[0].attrib.get("Model")
+        if mid:
+            dangling.discard(mid)
+            model = donor.elements.find("Item[@CiID='%s']" % mid)
+            same = next((it for it in self.elements.findall("Item[@Class='CiModel']")
+                         if it[0].attrib.get("LocalName") == model[0].attrib.get("LocalName")), None)
+            if same is not None:
+                comp[0].attrib["Model"] = same.attrib["CiID"]
+            else:
+                model = copy.deepcopy(model)
+                model.attrib["CiID"] = str(self.new_id())
+                model[0].attrib["Scope"] = circ
+                self.elements.append(model)
+                ET.SubElement(self.ccircuit.find("Models"), "Item", CiID=model.attrib["CiID"])
+                comp[0].attrib["Model"] = model.attrib["CiID"]
+        comp[0].attrib["LocalName"] = "&ASC" + new_name
+        comp[0].attrib["InstanceID"] = "{%s}" % str(uuid.uuid4()).upper()
+        for e in gfx.iter("CIITSymTextCompName"):
+            e.attrib["Output"] = "&ASC" + new_name
+        self.elements.append(comp)
+        for p in ports:
+            self.elements.append(p)
+        self.graphics.append(gfx)
+        ET.SubElement(self.ccircuit.find("Components"), "Item", CiID=comp.attrib["CiID"])
+        return dangling
+
+    def retarget(self, name, old, new):
+        """把移植过来的元件 name 从样本型号改成同符号的目标型号。old、new 各是 (lib, mslib.model(lib))。
+        改的是型号名、系列名、厂商、SPICE 模板和模型文本；模型另建一份（不动别的元件共用的那份），
+        名字按 Multisim 的写法“型号__系列__1”。只支持单个模型的元件。"""
+        (olib, oinfo), (nlib, ninfo) = old, new
+        if len(oinfo["models"]) != 1 or len(ninfo["models"]) != 1:
+            raise ValueError("多模型元件不能派生")
+        _, omid, otpl, _, _ = oinfo["models"][0]
+        _, nmid, ntpl, _, ndata = ninfo["models"][0]
+        swap = {"&ASC" + olib[2]: "&ASC" + nlib[2], "&ASC" + omid: "&ASC" + nmid, "&ASC" + olib[1]: "&ASC" + nlib[1],
+                "&ASC" + otpl: "&ASC" + ntpl, "&ASC" + otpl + "\n": "&ASC" + ntpl + "\n"}
+        if oinfo["manufacturer"]:
+            swap["&ASC" + oinfo["manufacturer"]] = "&ASC" + ninfo["manufacturer"]
+        comp = self.components()[name]
+        for el in [comp] + self.ports_of(comp) + [self.graphic_of(comp)]:
+            for e in el.iter():
+                for k in ("Value", "String", "Output"):
+                    v = e.attrib.get(k)
+                    if v is None:
+                        continue
+                    if v in swap:
+                        e.attrib[k] = swap[v]
+                    elif re.match(r"&ASC\s*\.(MODEL|SUBCKT)\b", v, re.I):
+                        e.attrib[k] = "&ASC" + ndata
+        local = "%s__%s__1" % (nmid, nlib[1])
+        same = next((it for it in self.elements.findall("Item[@Class='CiModel']")
+                     if it[0].attrib.get("LocalName") == "&ASC" + local), None)
+        if same is None:
+            mid = comp[0].attrib.get("Model")
+            same = copy.deepcopy(self.elements.find("Item[@CiID='%s']" % mid))
+            same.attrib["CiID"] = str(self.new_id())
+            same[0].attrib["LocalName"] = "&ASC" + local
+            text = re.sub(r"^(\s*\.(?:MODEL|SUBCKT)\s+)(\S+)", lambda m: m.group(1) + local, ndata, count=1, flags=re.I)
+            for e in same.iter():
+                for k in ("Value", "String"):
+                    v = e.attrib.get(k)
+                    if v is None:
+                        continue
+                    if re.match(r"&ASC\s*\.(MODEL|SUBCKT)\b", v, re.I):
+                        e.attrib[k] = "&ASC" + text
+                    elif v in swap:
+                        e.attrib[k] = swap[v]
+            self.elements.append(same)
+            ET.SubElement(self.ccircuit.find("Models"), "Item", CiID=same.attrib["CiID"])
+        comp[0].attrib["Model"] = same.attrib["CiID"]
+
     def delete(self, name):
         comp = self.components()[name]
         ports = self.ports_of(comp)

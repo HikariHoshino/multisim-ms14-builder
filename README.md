@@ -14,7 +14,9 @@ Generate NI Multisim 14 schematic files (`.ms14`) from a small JSON description:
 - `speccheck.py`：不开 Multisim 检查描述：写法、引脚名、开关与电源接法、每个网络恰好一个信号源，并按芯片逻辑把每种开关组合与期望真值表逐行比对（内置 74LS00/02/04/08/10/11/20/21/27/32/86/138/139/151/153/283/85 的模型）。
 - `ms14.py`：`.ms14` 与 XML 互相转换（纯 Python 实现 PKWARE DCL implode / explode，无第三方依赖）。
 - `msedit.py`：在解压后的 XML 上复制、删除、移动、旋转元件。
-- `build.py`：读 JSON 描述，一步生成放好元件（有 `nets` 时连好线）的 `.ms14`；先跑 speccheck，写出前自查，不覆盖被别处保存过的文件。
+- `build.py`：读 JSON 描述，一步生成放好元件（有 `nets` 时连好线）的 `.ms14`；先跑 speccheck，写出前自查，不覆盖被别处保存过的文件。元件可以是 Multisim 库里的任何型号：接口放不了的（普通电阻电容电感、部分晶体管等，见 `api_bad.json`）从示例电路移植，电阻电容电感按 `value` 设定取值；一片多门芯片、双触发器的第 2 个及以后的单元自动生成；开关可以 0 个或自定名字。
+- `mslib.py`：Multisim 元件库目录，按关键字查任意元件的 组 / 系列 / 型号和引脚名；另提供多单元元件的单元引脚映射、示例元件索引。
+- `simtest.py`、`checkall.py`：用 Multisim 自己生成的完整仿真网表做后台瞬态仿真，按 spec 的测试表核对指示灯、数码管、发光二极管和电压、电流、频率；`checkall.py` 对全部 spec 依次跑逻辑、网表、仿真三道核对。`samples/` 里有电阻点亮 LED、555 多谐振荡器、双触发器移位三份回归样例。
 - `route.py`：网格布线器（A* + 斯坦纳树），开关到 VCC/GND 走两条平行总线。
 - `wire_templates.xml`：连线、外部引脚、结点、网标、网络的 XML 模板，取自手工连好的电路。
 - `netcheck.py`、`msreport.ps1`：用 Multisim 导出网表与 spec 比对，或导出整页电路图 PNG。
@@ -22,7 +24,7 @@ Generate NI Multisim 14 schematic files (`.ms14`) from a small JSON description:
 - `restore_ws.py`：以一份完好的电路为参考，还原被 XML 规范化压平的多行属性值（见“已知限制与坑”）。
 - `mcp_server.py`：把上面这些包成 MCP 工具（只用标准库）。
 - `msapi.ps1`、`check.ps1`：通过 Multisim 自带的自动化接口替换元件、打开文件列出元件。
-- `msrun.py`：调用上面这些脚本的公共入口：先把文件复制成英文名，结束后只关闭本次新出现的 Multisim 进程。
+- `msrun.py`、`msserver.ps1`：调用上面这些脚本的公共入口：先把文件复制成英文名，结束后只关闭本次新出现的 Multisim 进程；常驻会话让一批核对只启动一次 Multisim。
 
 ## 环境
 
@@ -184,7 +186,7 @@ claude mcp add ms14gen -- python D:/路径/ms14gen/mcp_server.py
 
 ## 已知限制与坑
 
-- 只能替换开关这类占位；直接用 `ReplaceComponent` 替换芯片会让接口崩溃。
+- 只能替换开关这类占位；直接用 `ReplaceComponent` 替换芯片会让接口崩溃。接口还有 37 个系列放不了（`api_bad.json`），这些元件靠示例电路移植；示例里没有的型号，需要手工放一个保存进 `donors/`。
 - PowerShell 里 COM 方法的返回值要先赋给变量再使用，直接拼进字符串表达式也会崩溃。
 - 自动连线只在默认 A 纸（960×720）内布局，放不下时直接报错退出，不会改图纸尺寸。
 - 标签按 XML 坐标估算占位，开关切换键标签实际显示偏低，偶尔会被线压住，不影响连通性。
@@ -192,7 +194,7 @@ claude mcp add ms14gen -- python D:/路径/ms14gen/mcp_server.py
 - 部分中文文件名会让 Multisim 接口抛 `AccessViolationException`，并留下无窗口的 `/SimServer` 进程；`msrun.py` 现在先把文件复制成英文名再交给接口，结束后清理本次新出现的进程。`lib` 在库里不存在时接口同样会崩溃，`build.py` 会指出是哪一项。
 - 每次调用结束都会关掉运行期间新出现的 Multisim 进程，所以调 Multisim 的命令不能并行运行。
 - 插报告前脚本会确认 `Word.Application` 指向 Microsoft Word、报告没被打开，并在报告旁的 `Legacy` 文件夹留一份备份。
-- 逻辑核对只覆盖内置模型的组合逻辑芯片；表外芯片只给提醒。网表核对、逻辑核对都不能代替在 Multisim 里实际仿真。
+- 逻辑核对只覆盖内置模型的数字芯片；表外元件跳过逻辑核对，交给 `simtest.py` 仿真核对。网表核对、逻辑核对都不能代替仿真。
 
 ## 致谢
 

@@ -1,0 +1,41 @@
+{
+  "switches": ["A", "B", "C"],
+  "parts": [
+    {
+      "name": "U1",
+      "role": "gate",
+      "lib": ["TTL", "74LS", "74LS86N"]
+    },
+    {
+      "name": "U2",
+      "role": "gate",
+      "lib": ["TTL", "74LS", "74LS00N"]
+    },
+    {
+      "name": "S",
+      "role": "probe",
+      "lib": ["Indicators", "PROBE", "PROBE_DIG_RED"]
+    },
+    {
+      "name": "Co",
+      "role": "probe",
+      "lib": ["Indicators", "PROBE", "PROBE_DIG_RED"]
+    }
+  ],
+  "nets": {
+    "N0": ["0.1", "A.3", "B.3", "C.3"],
+    "N1": ["A.2", "U1.1A", "U2.1A"],
+    "N2": ["B.2", "U1.1B", "U2.1B"],
+    "N3": ["U1.1Y", "U1.2A", "U2.2A"],
+    "N4": ["C.2", "U1.2B", "U2.2B"],
+    "N5": ["S.1", "U1.2Y"],
+    "N6": ["U2.1Y", "U2.3A"],
+    "N7": ["U2.2Y", "U2.3B"],
+    "N8": ["Co.1", "U2.3Y"],
+    "NVCC": ["A.1", "B.1", "C.1", "VCC.VCC"]
+  },
+  "truth": {
+    "S": "S1 ^ S2 ^ S3",
+    "Co": "(S1 & S2) | (S1 & S3) | (S2 & S3)"
+  }
+}

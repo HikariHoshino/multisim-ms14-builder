@@ -1,0 +1,78 @@
+{
+  "switches": 6,
+  "parts": [
+    {
+      "name": "U1",
+      "role": "chip",
+      "lib": ["TTL", "74LS", "74LS138D"]
+    },
+    {
+      "name": "X1",
+      "role": "probe",
+      "lib": ["Indicators", "PROBE", "PROBE_DIG_RED"]
+    },
+    {
+      "name": "X2",
+      "role": "probe",
+      "lib": ["Indicators", "PROBE", "PROBE_DIG_RED"]
+    },
+    {
+      "name": "X3",
+      "role": "probe",
+      "lib": ["Indicators", "PROBE", "PROBE_DIG_RED"]
+    },
+    {
+      "name": "X4",
+      "role": "probe",
+      "lib": ["Indicators", "PROBE", "PROBE_DIG_RED"]
+    },
+    {
+      "name": "X5",
+      "role": "probe",
+      "lib": ["Indicators", "PROBE", "PROBE_DIG_RED"]
+    },
+    {
+      "name": "X6",
+      "role": "probe",
+      "lib": ["Indicators", "PROBE", "PROBE_DIG_RED"]
+    },
+    {
+      "name": "X7",
+      "role": "probe",
+      "lib": ["Indicators", "PROBE", "PROBE_DIG_RED"]
+    },
+    {
+      "name": "X8",
+      "role": "probe",
+      "lib": ["Indicators", "PROBE", "PROBE_DIG_RED"]
+    }
+  ],
+  "nets": {
+    "N0": ["0.1", "S1.1", "S2.1", "S3.1", "S4.1", "S5.1", "S6.1"],
+    "N1": ["S4.2", "U1.G1"],
+    "N2": ["S5.2", "U1.~G2A"],
+    "N3": ["S6.2", "U1.~G2B"],
+    "N4": ["S1.2", "U1.A"],
+    "N5": ["S2.2", "U1.B"],
+    "N6": ["S3.2", "U1.C"],
+    "N7": ["U1.Y0", "X1.1"],
+    "N8": ["U1.Y1", "X2.1"],
+    "N9": ["U1.Y2", "X3.1"],
+    "N10": ["U1.Y3", "X4.1"],
+    "N11": ["U1.Y4", "X5.1"],
+    "N12": ["U1.Y5", "X6.1"],
+    "N13": ["U1.Y6", "X7.1"],
+    "N14": ["U1.Y7", "X8.1"],
+    "NVCC": ["S1.3", "S2.3", "S3.3", "S4.3", "S5.3", "S6.3", "VCC.VCC"]
+  },
+  "truth": {
+    "X1": "~(S4 & ~S5 & ~S6 & ~S3 & ~S2 & ~S1)",
+    "X2": "~(S4 & ~S5 & ~S6 & ~S3 & ~S2 & S1)",
+    "X3": "~(S4 & ~S5 & ~S6 & ~S3 & S2 & ~S1)",
+    "X4": "~(S4 & ~S5 & ~S6 & ~S3 & S2 & S1)",
+    "X5": "~(S4 & ~S5 & ~S6 & S3 & ~S2 & ~S1)",
+    "X6": "~(S4 & ~S5 & ~S6 & S3 & ~S2 & S1)",
+    "X7": "~(S4 & ~S5 & ~S6 & S3 & S2 & ~S1)",
+    "X8": "~(S4 & ~S5 & ~S6 & S3 & S2 & S1)"
+  }
+}

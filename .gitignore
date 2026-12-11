@@ -4,3 +4,15 @@ base_无连线.ms14
 *Security copy*
 out/
 .written.json
+# 可由脚本重新生成的缓存（含本机路径）
+donors/
+donors_index.json
+lib_catalog.tsv
+lib_catalog.tsv.tmp
+lib_symbols.tsv
+sections_cache.json
+# 扫描、收集、冒烟验证的运行日志与输出
+*.log
+harvest*.jsonl
+smoke*.jsonl
+smoke_out/

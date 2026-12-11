@@ -1,0 +1,338 @@
+{
+ "switches": 5,
+ "parts": [
+  {
+   "name": "U1",
+   "role": "chip",
+   "lib": [
+    "TTL",
+    "74LS",
+    "74LS194N"
+   ]
+  },
+  {
+   "name": "QA",
+   "role": "probe",
+   "lib": [
+    "Indicators",
+    "PROBE",
+    "PROBE_DIG_RED"
+   ]
+  },
+  {
+   "name": "QB",
+   "role": "probe",
+   "lib": [
+    "Indicators",
+    "PROBE",
+    "PROBE_DIG_RED"
+   ]
+  },
+  {
+   "name": "QC",
+   "role": "probe",
+   "lib": [
+    "Indicators",
+    "PROBE",
+    "PROBE_DIG_RED"
+   ]
+  },
+  {
+   "name": "QD",
+   "role": "probe",
+   "lib": [
+    "Indicators",
+    "PROBE",
+    "PROBE_DIG_RED"
+   ]
+  }
+ ],
+ "nets": {
+  "VCC": [
+   "VCC.VCC",
+   "S1.3",
+   "S2.3",
+   "S3.3",
+   "S4.3",
+   "S5.3",
+   "U1.~CLR",
+   "U1.D",
+   "U1.B",
+   "U1.A"
+  ],
+  "0": [
+   "0.1",
+   "S1.1",
+   "S2.1",
+   "S3.1",
+   "S4.1",
+   "S5.1",
+   "U1.C"
+  ],
+  "M1": [
+   "S1.2",
+   "U1.S1"
+  ],
+  "M0": [
+   "S2.2",
+   "U1.S0"
+  ],
+  "R": [
+   "S3.2",
+   "U1.SR"
+  ],
+  "L": [
+   "S4.2",
+   "U1.SL"
+  ],
+  "CP": [
+   "S5.2",
+   "U1.CLK"
+  ],
+  "nA": [
+   "U1.QA",
+   "QA.1"
+  ],
+  "nB": [
+   "U1.QB",
+   "QB.1"
+  ],
+  "nC": [
+   "U1.QC",
+   "QC.1"
+  ],
+  "nD": [
+   "U1.QD",
+   "QD.1"
+  ]
+ },
+ "test": [
+  {
+   "expect": {
+    "QA": 0,
+    "QB": 0,
+    "QC": 0,
+    "QD": 0
+   },
+   "note": "仿真开始 S1S0 = 00，保持，输出全 0"
+  },
+  {
+   "set": {
+    "S1": 1,
+    "S2": 1
+   },
+   "expect": {
+    "QA": 0,
+    "QB": 0,
+    "QC": 0,
+    "QD": 0
+   },
+   "note": "表5-3a：S1S0 = 11 并行置数，时钟到来前不变"
+  },
+  {
+   "pulse": "S5",
+   "expect": {
+    "QA": 1,
+    "QB": 1,
+    "QC": 0,
+    "QD": 1
+   },
+   "note": "上升沿置入 DCBA = 1011，QA～QD = 1101"
+  },
+  {
+   "set": {
+    "S1": 0,
+    "S2": 1
+   },
+   "expect": {
+    "QA": 1,
+    "QB": 1,
+    "QC": 0,
+    "QD": 1
+   },
+   "note": "表5-3b：S1S0 = 01 右移"
+  },
+  {
+   "set": {
+    "S3": 1
+   },
+   "expect": {
+    "QA": 1,
+    "QB": 1,
+    "QC": 0,
+    "QD": 1
+   }
+  },
+  {
+   "pulse": "S5",
+   "expect": {
+    "QA": 1,
+    "QB": 1,
+    "QC": 1,
+    "QD": 0
+   },
+   "note": "右移输入 1 从 QA 移入"
+  },
+  {
+   "set": {
+    "S3": 0
+   },
+   "expect": {
+    "QA": 1,
+    "QB": 1,
+    "QC": 1,
+    "QD": 0
+   }
+  },
+  {
+   "pulse": "S5",
+   "expect": {
+    "QA": 0,
+    "QB": 1,
+    "QC": 1,
+    "QD": 1
+   },
+   "note": "右移输入 0 从 QA 移入"
+  },
+  {
+   "set": {
+    "S3": 1
+   },
+   "expect": {
+    "QA": 0,
+    "QB": 1,
+    "QC": 1,
+    "QD": 1
+   }
+  },
+  {
+   "pulse": "S5",
+   "expect": {
+    "QA": 1,
+    "QB": 0,
+    "QC": 1,
+    "QD": 1
+   },
+   "note": "右移输入 1 从 QA 移入"
+  },
+  {
+   "set": {
+    "S3": 1
+   },
+   "expect": {
+    "QA": 1,
+    "QB": 0,
+    "QC": 1,
+    "QD": 1
+   }
+  },
+  {
+   "pulse": "S5",
+   "expect": {
+    "QA": 1,
+    "QB": 1,
+    "QC": 0,
+    "QD": 1
+   },
+   "note": "右移输入 1 从 QA 移入"
+  },
+  {
+   "set": {
+    "S1": 1,
+    "S2": 0,
+    "S3": 0
+   },
+   "expect": {
+    "QA": 1,
+    "QB": 1,
+    "QC": 0,
+    "QD": 1
+   },
+   "note": "表5-3c：S1S0 = 10 左移"
+  },
+  {
+   "set": {
+    "S4": 1
+   },
+   "expect": {
+    "QA": 1,
+    "QB": 1,
+    "QC": 0,
+    "QD": 1
+   }
+  },
+  {
+   "pulse": "S5",
+   "expect": {
+    "QA": 1,
+    "QB": 0,
+    "QC": 1,
+    "QD": 1
+   },
+   "note": "左移输入 1 从 QD 移入"
+  },
+  {
+   "set": {
+    "S4": 0
+   },
+   "expect": {
+    "QA": 1,
+    "QB": 0,
+    "QC": 1,
+    "QD": 1
+   }
+  },
+  {
+   "pulse": "S5",
+   "expect": {
+    "QA": 0,
+    "QB": 1,
+    "QC": 1,
+    "QD": 0
+   },
+   "note": "左移输入 0 从 QD 移入"
+  },
+  {
+   "set": {
+    "S4": 1
+   },
+   "expect": {
+    "QA": 0,
+    "QB": 1,
+    "QC": 1,
+    "QD": 0
+   }
+  },
+  {
+   "pulse": "S5",
+   "expect": {
+    "QA": 1,
+    "QB": 1,
+    "QC": 0,
+    "QD": 1
+   },
+   "note": "左移输入 1 从 QD 移入"
+  },
+  {
+   "set": {
+    "S4": 1
+   },
+   "expect": {
+    "QA": 1,
+    "QB": 1,
+    "QC": 0,
+    "QD": 1
+   }
+  },
+  {
+   "pulse": "S5",
+   "expect": {
+    "QA": 1,
+    "QB": 0,
+    "QC": 1,
+    "QD": 1
+   },
+   "note": "左移输入 1 从 QD 移入"
+  }
+ ]
+}

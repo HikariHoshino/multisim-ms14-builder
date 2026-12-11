@@ -1,0 +1,23 @@
+{
+  "switches": 1,
+  "parts": [
+    {"name": "R1", "role": "part", "lib": ["Basic", "RESISTOR", "RESISTOR_VIRTUAL"], "value": "10k"},
+    {"name": "Q1", "role": "part", "lib": ["Transistors", "BJT_NPN", "2N2369A"]},
+    {"name": "R2", "role": "part", "lib": ["Basic", "RESISTOR", "RESISTOR_VIRTUAL"], "value": "330"},
+    {"name": "LED1", "role": "led", "lib": ["Diodes", "LED", "LED_red"]}
+  ],
+  "nets": {
+    "NVCC": ["VCC.VCC", "S1.3", "R2.1"],
+    "N0": ["0.1", "S1.1", "Q1.E"],
+    "NIN": ["S1.2", "R1.1"],
+    "NB": ["R1.2", "Q1.B"],
+    "NA": ["R2.2", "LED1.A"],
+    "NC": ["LED1.K", "Q1.C"]
+  },
+  "step": "100us",
+  "test": [
+    {"set": {"S1": 0}, "expect": {"LED1": 0, "V(Q1.B)": [-0.01, 0.01]}},
+    {"set": {"S1": 1}, "expect": {"LED1": 1, "V(Q1.B)": [0.6, 0.9], "V(Q1.C)": [0, 0.4], "I(R2.1)": [0.007, 0.011]}},
+    {"set": {"S1": 0}, "expect": {"LED1": 0}}
+  ]
+}

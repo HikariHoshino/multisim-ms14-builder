@@ -5,18 +5,25 @@
 开头先跑 speccheck.py，不通过就不启动 Multisim；写完后自查多行文本，最后一行以“结论：”开头。
 spec.json 只写有哪些元件，不写坐标：
 {
-  "switches": 3,                      # 输入开关个数，最多 26，切换键依次为 A、B、C……
+  "switches": 3,                      # 输入开关个数 0～26，切换键依次为 A、B、C……；也可写名字列表如 ["A", "B"]
   "parts": [
     {"name": "U1", "role": "chip",  "lib": ["TTL", "74LS", "74LS153N"]},
     {"name": "U2", "role": "gate",  "lib": ["TTL", "74LS", "74LS00N"]},
+    {"name": "R1", "role": "part",  "lib": ["Basic", "RESISTOR", "RESISTOR_VIRTUAL"], "value": "1k"},
     {"name": "D",  "role": "probe", "lib": ["Indicators", "PROBE", "PROBE_DIG_RED"]}
   ],
   "nets": {"A": ["S1.2", "U1.A"], ...},  # 可选，每个网络列出全部引脚，写法见 AGENTS.md 3.2
-  "truth": {"D": "S1 ^ S2 ^ S3"}        # 写了 nets 就必须写，每个指示灯的期望输出，写法见 speccheck.py
+  "truth": {"D": "S1 ^ S2 ^ S3"}        # 写了 nets 就必须写 truth 或 test，写法见 speccheck.py
 }
-role：chip 主芯片（从左到右排一行），gate 门电路（排在芯片下方一行），probe 指示灯（最右一列）。
+role：chip 主芯片，gate 门电路，clock 时钟源，part 其他元件（电阻、电容、晶体管、555 等），probe 指示灯，
+led 发光二极管，display 带译码的数码管，seg7 七段数码管。lib 可以是 Multisim 库里的任何元件（python mslib.py 关键字 查）。
+元件放置：先交给 Multisim 接口 ReplaceComponent；接口放不了的系列（api_bad.json，如普通电阻电容电感、部分晶体管）
+从示例电路里把同型号元件整个移植过来（mslib.donors），value 用接口 RLCValue 设定。
+一片里有几个单元的门和触发器（74LS00N 的 4 个与非门、74LS74N 的 2 个触发器），nets 里用到第 2 个及以后的单元时
+（如 U2.2A、U2.~2PR）自动生成该单元（U2B……），引脚和仿真模板按库里的单元映射填写。
 布局常量见下方 LAYOUT，规则写在项目说明文档的“文件构建规范”里；有 nets 时改用 arrange_wired 的 A 纸布局。
 """
+import copy
 import hashlib
 import json
 import os
@@ -27,6 +34,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import ms14  # noqa: E402
 import msedit  # noqa: E402
+import mslib  # noqa: E402
 import msrun  # noqa: E402
 import restore_ws  # noqa: E402
 import route  # noqa: E402
@@ -35,6 +43,8 @@ import speccheck  # noqa: E402
 # 底板被改动过，生成的文件就可能仿真不了（见 AGENTS.md 第 8 节第 7 条）。确实要换底板时同步更新这个值
 BASE_SHA256 = "5efa0330dd41c7d867e89519f863211ee9b816837a2a0e200ee5366a8d9bba0b"
 WRITTEN = os.path.join(HERE, ".written.json")   # 本工具写出过的文件及其哈希，用来判断用户是否保存过
+API_BAD = os.path.join(HERE, "api_bad.json")    # ReplaceComponent 放不了的系列（组|系列）和型号（组|系列|型号）
+LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
 LAYOUT = {
     "grid": 9,
@@ -144,7 +154,7 @@ def arrange_wired(c, spec):
     芯片和门竖排一列；指示灯在芯片右侧，放不下一行就分上下两行。"""
     G, L = LAYOUT["grid"], LAYOUT
     parts, nets = spec["parts"], spec["nets"]
-    switches = ["S%d" % (i + 1) for i in range(spec["switches"])]
+    switches = speccheck.switch_names(spec)
     x0, y0, x1, y1 = SHEET
     place(c, "VCC", *L["vcc"])
     vx, vy = geometry_of(c, "VCC")[0]["VCC"][2:]
@@ -157,17 +167,21 @@ def arrange_wired(c, spec):
     if len(cols[-1]) > cap:
         sys.exit("结论：失败。开关太多，A 纸放不下：%d 个" % n)
     px = vx + 4 * G
-    for ci, col in enumerate(cols):
-        for i, s in enumerate(col):
-            put_pin(c, s, "3", px, top + ci * shift + i * pitch)
-        px = geometry_of(c, col[0])[0]["2"][2] + 6 * G
-    last = geometry_of(c, cols[0][-1])[0]["1"][3]
+    if switches:
+        for ci, col in enumerate(cols):
+            for i, s in enumerate(col):
+                put_pin(c, s, "3", px, top + ci * shift + i * pitch)
+            px = geometry_of(c, col[0])[0]["2"][2] + 6 * G
+        last = geometry_of(c, cols[0][-1])[0]["1"][3]
+    else:
+        last = top
     put_pin(c, "0", "1", vx + G, last + 3 * G)
     # 芯片和门按信号流向分列：吃芯片输出的门放在芯片右边一列，其余的门（如给芯片供反变量的反相器）
     # 放在开关和芯片之间一列；有芯片时芯片一列，各列竖直居中，列与列之间留走线通道
-    sw_right = max(geometry_of(c, s)[0]["2"][2] for s in switches)
+    sw_right = max([geometry_of(c, s)[0]["2"][2] for s in switches] or [vx + 4 * G])
     chips = [p["name"] for p in parts if p["role"] == "chip"]
-    gates = [p["name"] for p in parts if p["role"] in ("gate", "clock")]     # 时钟源和门一样按信号流向放
+    # 时钟源、电阻电容等其他元件、发光二极管和门一样按信号流向放
+    gates = [p["name"] for p in parts if p["role"] in ("gate", "clock", "part", "led")]
     chip_out = set()
     for ch in chips:
         pins, rect = geometry_of(c, ch)
@@ -191,7 +205,8 @@ def arrange_wired(c, spec):
         pins, rect = geometry_of(c, s)
         return any(v[3] <= rect[1] or v[3] >= rect[3] for k, v in pins.items() if k not in ("VCC", "GND"))
 
-    n_sig = sum(1 for refs in nets.values() if any(r.split(".", 1)[1] == "2" and r.startswith("S") for r in refs))
+    n_sig = sum(1 for refs in nets.values() if any(r.split(".", 1)[1] == "2" and r.split(".", 1)[0] in switches
+                                                   for r in refs))
     right = sw_right
     for col, n in ((pre, n_sig), (chips, n_sig + links(pre, chips)), (post, links(chips, post))):
         if not col:
@@ -210,7 +225,7 @@ def arrange_wired(c, spec):
             y = e[3] + gap
     # 指示灯：按驱动线从上到下排序；上面一行引脚朝下、线从下方直上接入；下面一行线从侧面接入
     probes = [p["name"] for p in parts if p["role"] == "probe"]
-    displays = [p["name"] for p in parts if p["role"] == "display"]
+    displays = [p["name"] for p in parts if p["role"] in ("display", "seg7")]
     if not probes and not displays:
         return
     drive = {}
@@ -224,10 +239,14 @@ def arrange_wired(c, spec):
     x_end = right + 2 * G
     if probes:
         x_end = place_probes(c, probes, drive, right, top, x1)
-    # 数码管：引脚都在底边，排在指示灯右边，引脚与指示灯引脚同高，线从下方接入
+    # 数码管：排在指示灯右边。带译码的数码管引脚都在底边，引脚与指示灯引脚同高，线从下方接入；
+    # 七段数码管顶边与指示灯引脚同高
     for d in sorted(displays, key=lambda p: drive.get(p, 0)):
         e = display_extent(c, d)
-        put_pin(c, d, "4", x_end + 2 * G + geometry_of(c, d)[0]["4"][2] - e[0], top)
+        if "4" in geometry_of(c, d)[0]:
+            put_pin(c, d, "4", x_end + 2 * G + geometry_of(c, d)[0]["4"][2] - e[0], top)
+        else:
+            c.move(d, snap(x_end + 2 * G - e[0]), snap(top - e[1]))
         x_end = display_extent(c, d)[2]
         if x_end > x1:
             sys.exit("结论：失败。数码管放不下，A 纸太窄：%d 个" % len(displays))
@@ -260,7 +279,7 @@ def place_probes(c, probes, drive, right, top, x1):
     return max(display_extent(c, p)[2] for p in probes)
 
 
-def wire_all(c, nets):
+def wire_all(c, nets, switches):
     """按 spec 的 nets 自动连线。nets: {网络名: ["元件.引脚", ...]}，引脚名用 Multisim 端口名。
     逐个网络贪心布线，先走的线可能把后走的网络堵死；某个网络走不通时把它排到最前面，整张图重新布，
     直到全部走通，最后才写进 XML。"""
@@ -274,7 +293,7 @@ def wire_all(c, nets):
     first, tried = [], set()
     while True:
         try:
-            plans = plan_wires(geo, labels, nets, first)
+            plans = plan_wires(geo, labels, nets, first, switches)
             break
         except RuntimeError as e:
             net = getattr(e, "net", None)
@@ -288,8 +307,8 @@ def wire_all(c, nets):
         c.wire_net(net, pins, links, juncs)
 
 
-def plan_wires(geo, labels, nets, first):
-    """布全部网络，返回 [(网络, {(x, y): (PortID, 连接器)}, 连线, 结点)]；first 里的网络优先布。"""
+def plan_wires(geo, labels, nets, first, switches):
+    """布全部网络，返回 [(网络, {(x, y): (PortID, 连接器)}, 连线, 结点)]；first 里的网络优先布，switches 是开关名。"""
     r = route.Router([g[1] for g in geo.values()], labels)
     resolved = {}
     for net, refs in nets.items():
@@ -310,14 +329,14 @@ def plan_wires(geo, labels, nets, first):
     def order(n):
         if n.upper() in ("VCC", "0", "GND"):
             return 0
-        return 2 if any(p[5].startswith("S") for p in resolved[n]) else 1
+        return 2 if any(p[5] in switches for p in resolved[n]) else 1
 
     # 电源干线：每列开关一根，先把所有网络、所有列的干线都画好，再把其余各列的干线接回第一列
     rails = {}
     for net in nets:
         lst = resolved[net]
         src = next((p[4] for p in lst if p[5] in ("VCC", "0")), None)
-        taps = [p[4] for p in lst if p[5].startswith("S") and r.pin_dir[p[4]] == (-1, 0)]
+        taps = [p[4] for p in lst if p[5] in switches and r.pin_dir[p[4]] == (-1, 0)]
         if not (src and taps):
             continue
         groups = {}
@@ -364,28 +383,200 @@ def plan_wires(geo, labels, nets, first):
     return plans
 
 
-def replace_parts(c, parts):
-    """把扶正后的开关占位交给 Multisim 换成真实元件，返回 {占位名: 新名字} 和新电路。"""
+class ApiCrash(Exception):
+    """ReplaceComponent 换到 parts[k] 时 Multisim 崩溃。"""
+    def __init__(self, k, detail):
+        super().__init__(detail)
+        self.k = k
+
+
+def api_bad():
+    try:
+        return set(json.load(open(API_BAD, encoding="utf-8")))
+    except (OSError, ValueError):
+        return set()
+
+
+def needs_donor(lib, bad):
+    return "|".join(lib[:2]) in bad or "|".join(lib) in bad
+
+
+def kin_donor(lib, donors):
+    """示例电路里没有 lib 这个型号时，找一个符号相同、符号上各脚叫法相同的样本型号来派生，同系列的优先。
+    仿真模板按引脚名接线，库里引脚的逻辑顺序（如 C B E 与 E B C）不影响。找不到返回 None。"""
+    syms, key = mslib.symbols(), "|".join(lib)
+    if key not in syms:
+        return None
+    kin = [d for d in donors if syms.get(d) == syms[key]]
+    kin.sort(key=lambda d: d.split("|")[:2] != lib[:2])
+    return kin[0].split("|") if kin else None
+
+
+def replace_parts(c, parts, adopted):
+    """把扶正后的开关占位交给 Multisim 换成真实元件，设定 value；adopted 是已从示例电路移植过来、不用替换的占位。
+    返回 {占位名: 新名字} 和新电路。"""
     tmp = msrun.ascii_dir()
     stage1, stage2, table = (os.path.join(tmp, f) for f in ("s1.ms14", "s2.ms14", "rep.txt"))
     open(stage1, "wb").write(ms14.encode(c.tobytes()))
+    todo = [i for i in range(len(parts)) if "P%d" % (i + 1) not in adopted]
     with open(table, "w", encoding="ascii") as f:
+        for i in todo:
+            f.write("P%d|%s|%s\n" % (i + 1, parts[i].get("section", ""), "|".join(parts[i]["lib"])))
         for i, p in enumerate(parts):
-            f.write("P%d|%s|%s\n" % (i + 1, p.get("section", ""), "|".join(p["lib"])))
+            if "value" in p:
+                f.write("VAL|P%d|%r\n" % (i + 1, speccheck.si(p["value"])))
     res = msrun.run_ps("msapi.ps1", stage1, stage2, table)
     print(res.stdout)
     mapping = dict(re.findall(r"^(P\d+) -> (\S+)", res.stdout, re.M))
     if not os.path.exists(stage2):
-        # 库里没有这个元件时接口直接崩溃（AccessViolationException），前面换成功的占位已经打印出来
-        k = next(i for i in range(len(parts) + 1) if i == len(parts) or "P%d" % (i + 1) not in mapping)
+        # 接口放不了这个元件（系列不支持，或库里没有）时直接崩溃（AccessViolationException），前面换成功的占位已经打印出来
+        k = next((i for i in todo if "P%d" % (i + 1) not in mapping), None)
         first = next((ln.strip() for ln in (res.stdout + res.stderr).splitlines() if "Exception" in ln), "无异常信息")
-        who = "parts 第 %d 项 %s 的 lib %s" % (k + 1, parts[k]["name"], parts[k]["lib"]) if k < len(parts) else "某个元件"
-        sys.exit("Multisim 报错：%s\n结论：失败。替换到 %s 时接口崩溃，多半是这个 lib 在库里不存在。"
-                 "核对它的组、系列、型号三个名字（AGENTS.md 3.1），查不到就问用户" % (first[:300], who))
-    bad = ["P%d（%s）" % (i + 1, " / ".join(p["lib"])) for i, p in enumerate(parts) if "P%d" % (i + 1) not in mapping]
+        raise ApiCrash(k, first[:300])
+    bad = ["P%d（%s）" % (i + 1, " / ".join(parts[i]["lib"])) for i in todo if "P%d" % (i + 1) not in mapping]
     if bad:
         sys.exit("结论：失败。这些元件在 Multisim 库里找不到，lib 写错了：" + "，".join(bad))
+    bad = re.findall(r"^VAL (P\d+) ERR (.*)$", res.stdout, re.M)
+    if bad:
+        sys.exit("结论：失败。这些元件设定不了 value（只有电阻、电容、电感这类有单一取值的元件能设）：" +
+                 "，".join("%s %s" % (parts[int(k[1:]) - 1]["name"], why.strip()) for k, why in bad))
+    for i in range(len(parts)):
+        mapping.setdefault("P%d" % (i + 1), "P%d" % (i + 1))
     return mapping, msedit.Circuit(ms14.decode(open(stage2, "rb").read()))
+
+
+def place_parts(base, spec):
+    """底板上放好开关和全部元件，返回改好名字的电路。接口放不了的元件从示例电路移植；
+    接口意外崩溃时把这个型号记进 api_bad.json，改用示例元件重来。"""
+    parts, switches = spec["parts"], speccheck.switch_names(spec)
+    for _ in range(len(parts) + 1):
+        bad = api_bad()
+        donors = None
+        c = msedit.Circuit(ms14.decode(open(base, "rb").read()))
+        for n in [n for n in c.components() if n.startswith("U")]:
+            c.delete(n)
+        adopted = set()
+        for i, p in enumerate(parts):
+            ph = "P%d" % (i + 1)
+            if needs_donor(p["lib"], bad):
+                donors = donors if donors is not None else mslib.donors()
+                src, kin = donors.get("|".join(p["lib"])), None
+                if not src:
+                    kin = kin_donor(p["lib"], donors)
+                    src = donors.get("|".join(kin)) if kin else None
+                if not src:
+                    sys.exit("结论：失败。%s（%s）Multisim 接口放不了，示例电路里也没有这个型号。请用户在 Multisim 里手工放一个"
+                             "这个元件，保存成任意 ms14 放进 %s，再重跑 build.py" % (p["name"], " / ".join(p["lib"]),
+                                                                       mslib.DONOR_DIR))
+                print("%s 从示例电路 %s 移植（原名 %s）" % (p["name"], os.path.basename(src[0]), src[1]))
+                d = msedit.Circuit(ms14.decode(open(src[0], "rb").read()))
+                dangling = c.adopt(d, src[1], ph)
+                if dangling:
+                    sys.exit("结论：失败。从 %s 移植 %s 时有引用找不到：%s" % (src[0], src[1], sorted(dangling)[:5]))
+                if kin:
+                    print("  同符号派生：%s → %s" % (" / ".join(kin), " / ".join(p["lib"])))
+                    try:
+                        c.retarget(ph, (kin, mslib.model(kin)), (p["lib"], mslib.model(p["lib"])))
+                    except ValueError as e:
+                        sys.exit("结论：失败。%s（%s）不能从 %s 派生：%s" % (p["name"], " / ".join(p["lib"]), " / ".join(kin), e))
+                adopted.add(ph)
+                continue
+            # 占位从开关克隆后转正，替换出来的元件才是库里的原始朝向和默认标签位置
+            c.clone("S1", ph)
+            c.rotate180(ph)
+            # 开关的 OrientationFlip=2，替换出来的元件会继承这个翻转，占位上必须清零
+            c.graphic_of(c.components()[ph])[0].attrib["OrientationFlip"] = "0"
+        # 底板里 S2、S3 的内部结构和标签偏移与 S1 不一致，一律删掉，改由 S1 克隆
+        c.delete("S2")
+        c.delete("S3")
+        for i, n in enumerate(switches):
+            if n != "S1":
+                c.clone("S1", n)
+                set_key(c, n, LETTERS[i])
+        if "S1" in switches:
+            set_key(c, "S1", LETTERS[switches.index("S1")])
+        try:
+            mapping, c = replace_parts(c, parts, adopted)
+        except ApiCrash as e:
+            if e.k is None:
+                sys.exit("Multisim 报错：%s\n结论：失败。接口崩溃，崩溃前所有元件都已换好，原因不明" % e)
+            lib = parts[e.k]["lib"]
+            if not mslib.exists(lib):
+                sys.exit("Multisim 报错：%s\n结论：失败。parts 第 %d 项 %s 的 lib %s 在库里不存在，用 python mslib.py 关键字 "
+                         "查准组、系列、型号三个名字" % (e, e.k + 1, parts[e.k]["name"], lib))
+            print("接口放不了 %s，记入 api_bad.json，改用示例元件重来" % " / ".join(lib))
+            json.dump(sorted(bad | {"|".join(lib)}), open(API_BAD, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+            continue
+        if "S1" not in switches:
+            c.delete("S1")
+        for i, p in enumerate(parts):
+            n = mapping["P%d" % (i + 1)]
+            if n != p["name"]:
+                rename(c, n, p["name"])
+            if p.get("freq"):
+                set_freq(c, p["name"], p["freq"])
+        return c
+    sys.exit("结论：失败。接口反复崩溃")
+
+
+def section_template(tpl, a_pins, k_pins, k):
+    """由第 1 个单元的仿真模板推出第 k 个单元的：引脚名逐个换成该单元的，实例名后缀 _a 换成对应字母。"""
+    m = dict(zip(a_pins, k_pins))
+    pat = "|".join(re.escape(p) for p in sorted(m, key=len, reverse=True))
+    tpl = re.sub(r"(%%t|;)(%s)(?=[?\s\]:]|$)" % pat, lambda x: x.group(1) + m[x.group(2)], tpl)
+    return tpl.replace("%p_a", "%p_" + LETTERS[k].lower(), 1)
+
+
+def add_sections(c, spec):
+    """nets 里用到多单元元件第 2 个及以后的单元时，克隆该元件作为这个单元，并照 Multisim 的存法改写它的
+    RefDes 记录（同一个编号、单元字母、单元序号、仿真模板、单元引脚名和物理引脚号）。
+    返回给布局、连线用的 spec：parts 加上这些单元元件，nets 里它们的引脚换成第 1 个单元的引脚名（1A、1B……），
+    单元元件的端口沿用的就是这套名字。"""
+    if not spec.get("nets"):
+        return spec
+    parts, nets = list(spec["parts"]), spec["nets"]
+    taken = {p["name"] for p in parts} | set(speccheck.switch_names(spec)) | {"VCC", "0"}
+    used = {}
+    for refs in nets.values():
+        for r in refs:
+            comp, _, pin = r.partition(".")
+            used.setdefault(comp, set()).add(pin)
+    pmap = {}
+    for p in spec["parts"]:
+        if p["name"] not in used:
+            continue
+        secs = mslib.sections(p["lib"])
+        if len(secs) < 2:
+            continue
+        for k in sorted({k for k, (pins, _) in enumerate(secs) if used[p["name"]] & set(pins)} - {0}):
+            local = next(n for n in (p["name"] + LETTERS[k], p["name"] + "_" + LETTERS[k]) if n not in taken)
+            taken.add(local)
+            entry = next(e for e in c.root.iter("CIRToInfoMapItem")
+                         if e.find(".//RefDesInfoData") is not None
+                         and "!0%s!0" % p["name"] in e.find(".//RefDesInfoData").attrib.get("RefDes", ""))
+            c.clone(p["name"], local)
+            new = copy.deepcopy(entry)
+            new.attrib["CIRKey"] = "&ASC" + local + entry.attrib["CIRKey"][-1]
+            ri, rd = new.find(".//RefDesInfo"), new.find(".//RefDesInfoData")
+            ri.attrib["IRSection"] = "&ASC" + LETTERS[k]
+            ri.attrib["IRSectionID"] = str(k)
+            ri.attrib["SpiceTemplate"] = section_template(ri.attrib["SpiceTemplate"], secs[0][0], secs[k][0], k)
+            ref = rd.attrib["RefDes"].replace("!0%s!0" % p["name"], "!0%s!0" % local)
+            rd.attrib.update(RefDes=ref, RefDesStrSize=str(len(ref.replace("&ASC", ""))), Prefix="&ASC" + local,
+                             Number="0")
+            idx = [secs[0][0].index(i.attrib["PinNameCIR"][4:]) for i in new.iter("PinOrderCIRItem")]
+            for item, j in zip(new.iter("PinOrderIRItem"), idx):
+                item.attrib["PinNameIR"] = "&ASC" + secs[k][0][j]
+            for item, j in zip(new.iter("PinNumbersIRItem"), idx):
+                item.attrib["PinNumberIR"] = "&ASC" + secs[k][1][j]
+            next(c.root.iter("CIRToInfoMap")).append(new)
+            for e in c.graphic_of(c.components()[local]).iter("CIITSymTextCompName"):
+                e.attrib["Output"] = "&ASC" + p["name"] + LETTERS[k]
+            parts.append(dict(p, name=local))
+            for qa, qk in zip(secs[0][0], secs[k][0]):
+                pmap["%s.%s" % (p["name"], qk)] = "%s.%s" % (local, qa)
+    nets = {n: [pmap.get(r, r) for r in refs] for n, refs in nets.items()}
+    return dict(spec, parts=parts, nets=nets)
 
 
 def sha256(path):
@@ -406,6 +597,9 @@ def main(spec_path, out_path, force=False):
         sys.exit(1)
     spec = json.load(open(spec_path, encoding="utf-8"))
     logic = speccheck.check(spec)[2]
+    odd = [n for n in speccheck.switch_names(spec) + [p["name"] for p in spec["parts"]] if not n.isascii()]
+    if odd:
+        sys.exit("结论：失败。build.py 生成的元件名只能用英文字母、数字和下划线：%s" % "，".join(odd))
     base = os.path.join(HERE, "base.ms14")
     if sha256(base) != BASE_SHA256:
         sys.exit("结论：失败。base.ms14 被改动过，生成的文件可能仿真不了。"
@@ -417,34 +611,10 @@ def main(spec_path, out_path, force=False):
         sys.exit("结论：没有写。%s 已存在，而且不是本工具上次写出的原样（用户可能在 Multisim 里保存过）。"
                  "先问用户能否覆盖，并请用户在 Multisim 里不保存关掉它；得到同意后加 --force 重跑" % out_path)
     print("== 第 2 步：调用 Multisim 放入元件（约 15～60 秒）")
-    parts = spec["parts"]
-    c = msedit.Circuit(ms14.decode(open(base, "rb").read()))
-    for n in [n for n in c.components() if n.startswith("U")]:
-        c.delete(n)
-    # 占位从开关克隆后转正，替换出来的元件才是库里的原始朝向和默认标签位置
-    for i in range(len(parts)):
-        c.clone("S1", "P%d" % (i + 1))
-        c.rotate180("P%d" % (i + 1))
-        # 开关的 OrientationFlip=2，替换出来的元件会继承这个翻转，占位上必须清零
-        c.graphic_of(c.components()["P%d" % (i + 1)])[0].attrib["OrientationFlip"] = "0"
-    # 底板里 S2、S3 的内部结构和标签偏移与 S1 不一致，一律删掉，改由 S1 克隆
-    c.delete("S2")
-    c.delete("S3")
-    switches = ["S%d" % (i + 1) for i in range(spec["switches"])]
-    for i, n in enumerate(switches[1:], start=1):
-        c.clone("S1", n)
-        set_key(c, n, "ABCDEFGHIJKLMNOPQRSTUVWXYZ"[i])
-    mapping, c = replace_parts(c, parts)
-    names = {}
-    for i, p in enumerate(parts):
-        n = mapping["P%d" % (i + 1)]
-        if n != p["name"]:
-            rename(c, n, p["name"])
-        names[p["name"]] = p
-        if p.get("freq"):
-            set_freq(c, p["name"], p["freq"])
+    c = place_parts(base, spec)
+    full = add_sections(c, spec)
     print("== 第 3 步：摆位置%s" % ("、自动连线" if spec.get("nets") else ""))
-    arrange(c, spec)
+    arrange(c, full)
     data = ms14.encode(c.tobytes())
     print("== 第 4 步：自查")
     xml = ms14.decode(data)
@@ -453,7 +623,7 @@ def main(spec_path, out_path, force=False):
         sys.exit("结论：失败。生成结果里有 %d 处多行文本被压平，Multisim 会仿真报错。没有写出文件。"
                  "这是工具本身的问题，把这段输出原样交给用户" % len(flat))
     names = list(msedit.Circuit(xml).components())
-    want = ["VCC", "0"] + ["S%d" % (i + 1) for i in range(spec["switches"])] + [p["name"] for p in parts]
+    want = ["VCC", "0"] + speccheck.switch_names(spec) + [p["name"] for p in full["parts"]]
     if sorted(names) != sorted(want):
         sys.exit("结论：失败。生成结果的元件 %s 与 spec 的 %s 对不上。没有写出文件" % (names, want))
     open(out_path, "wb").write(data)
@@ -471,10 +641,10 @@ def arrange(c, spec):
     """摆位置（位置是绝对计算的，可对已摆好的电路重复调用），有 nets 时再连线。"""
     if spec.get("nets"):
         arrange_wired(c, spec)
-        wire_all(c, spec["nets"])
+        wire_all(c, spec["nets"], set(speccheck.switch_names(spec)))
         return
     parts = spec["parts"]
-    switches = ["S%d" % (i + 1) for i in range(spec["switches"])]
+    switches = speccheck.switch_names(spec)
     L = LAYOUT
     # 开关：固定列、固定间距；都由 S1 克隆，标签相对位置天然一致
     for i, n in enumerate(switches):
@@ -494,7 +664,7 @@ def arrange(c, spec):
     # 门电路：芯片下方一行
     x, gy = L["sw_x"] + L["col_gap"], bottom + L["row_gap"]
     for p in parts:
-        if p["role"] in ("gate", "clock"):
+        if p["role"] in ("gate", "clock", "part", "led"):
             w, h = c.size(p["name"])
             place(c, p["name"], x, gy)
             right = max(right, x + w)
@@ -502,7 +672,7 @@ def arrange(c, spec):
     # 指示灯：最右一列，固定间距
     k = 0
     for p in parts:
-        if p["role"] in ("probe", "display"):
+        if p["role"] in ("probe", "display", "seg7"):
             place(c, p["name"], right + L["probe_gap"], L["chip_y"] + k * L["probe_step"])
             k += 1
 
