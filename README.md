@@ -4,6 +4,10 @@
 
 Generate NI Multisim 14 schematic files (`.ms14`) from a small JSON description: parts are pulled from Multisim's own library, placed by layout rules and named; if nets are given, they are also wired automatically (solid wires on the default A sheet) and checked against Multisim's own netlist. Also usable as an MCP server.
 
+> **早期测试版**：本项目仍处于早期测试阶段，功能和接口可能变动，使用中遇到问题欢迎反馈。
+>
+> **Early beta**: this project is at an early testing stage; features and interfaces may change.
+
 > 本项目与 National Instruments 无关。Multisim 是 NI 的商标。
 
 > 用 Codex、Claude Code、DeepSeek 等自动化 Agent 操作本工具时，先读 [AGENTS.md](AGENTS.md)，里面有逐步操作说明、常用元件的库名和禁止事项。
