@@ -1,12 +1,16 @@
 # multisim-ms14-builder
 
+**面向数字电路实验课、带三重自动检查（逻辑、连线、仿真）的 Multisim 电路生成工具。**
+
+**A Multisim circuit generator for digital logic lab courses, with three automatic checks: logic, connectivity and simulation.**
+
 按一份 JSON 描述，自动生成 NI Multisim 14 电路文件（`.ms14`）：元件从 Multisim 自己的元件库取出，按固定规则摆好位置、改好名字；描述里写了网络（`nets`）时，还会自动布局并用实线连好线，连通性可用 Multisim 网表自动核对，还能导出只含电路本身的截图。适合数字电路实验课这类“每道题都要先放一堆芯片、开关、电源、指示灯”的场景。也可作为 MCP 服务接入 Agent。
 
 Generate NI Multisim 14 schematic files (`.ms14`) from a small JSON description: parts are pulled from Multisim's own library, placed by layout rules and named; if nets are given, they are also wired automatically (solid wires on the default A sheet) and checked against Multisim's own netlist. Also usable as an MCP server.
 
-> **早期测试版**：本项目仍处于早期测试阶段，功能和接口可能变动，使用中遇到问题欢迎反馈。
+> **已停止维护**（2026-12-21）：本项目不再更新，代码保留供参考和使用。
 >
-> **Early beta**: this project is at an early testing stage; features and interfaces may change.
+> **No longer maintained** (2026-12-21): this project will not receive further updates; the code remains available for reference and use.
 
 > 本项目与 National Instruments 无关。Multisim 是 NI 的商标。
 
